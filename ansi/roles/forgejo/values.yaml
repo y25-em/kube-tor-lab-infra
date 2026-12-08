@@ -1,0 +1,20 @@
+---
+persistence:
+  enabled: true
+  storageClass: nfs
+  size: 10Gi
+  accessModes:
+    - ReadWriteMany
+  annotations:
+    helm.sh/resource-policy: keep
+
+ingress:
+  enabled: true
+  className: traefik
+  hosts:
+    - host: forgejo.home.arpa
+      paths:
+        - path: /
+          pathType: Prefix
+          port: http
+  tls: []

@@ -1,0 +1,6 @@
+forgejo_release_name: forgejo
+forgejo_namespace: forgejo
+forgejo_chart_ref: oci://code.forgejo.org/forgejo-helm/forgejo
+forgejo_chart_version: "17.3.3"
+# Le chemin reste local à la machine et vient de la variable d'environnement KUBECONFIG.
+forgejo_kubeconfig: "{{ lookup('env', 'KUBECONFIG') }}"
