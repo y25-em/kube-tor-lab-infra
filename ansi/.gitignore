@@ -1,0 +1,20 @@
+# The default root path for Ansible config files on the controller
+.ansible/
+
+# Retry files generated for failed Ansible playbook runs
+*.retry
+
+# Ignore Ansible fact cache files
+.ansible_facts/
+
+# Machine-specific inventory (hosts, addresses and login names)
+/inventory.ini
+
+# Local environment and credentials
+/.env
+/.env.*
+!/.env.example
+/.vault_pass
+/vault-password-file
+*.pem
+*.key

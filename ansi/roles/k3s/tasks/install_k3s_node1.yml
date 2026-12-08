@@ -1,0 +1,18 @@
+# Adapted from https://github.com/siddarthbharadwaj02/k3s-ha-ansible
+
+- name: Check if K3s is already installed
+  stat:
+    path: /etc/rancher/k3s/k3s.yaml
+  register: k3s_installed
+
+- name: Install K3s on node1
+  shell: |
+    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="v1.37.3+k3s1" INSTALL_K3S_EXEC="server --cluster-init --tls-san {{ ansible_host }} --tls-san {{ k3s_api_vip }}" sh -
+  args:
+    executable: /bin/bash
+  when: not k3s_installed.stat.exists
+
+- name: Wait for node-token to appear
+  wait_for:
+    path: /var/lib/rancher/k3s/server/node-token
+    timeout: 60

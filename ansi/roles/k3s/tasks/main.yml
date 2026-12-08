@@ -1,0 +1,12 @@
+# Adapted from https://github.com/siddarthbharadwaj02/k3s-ha-ansible
+
+- name: Common system setup
+  include_tasks: common.yml
+
+- name: Initialize the first K3s server
+  when: k3s_cluster_init | default(true) | bool
+  include_tasks: install_k3s_node1.yml
+
+- name: Join this server to the K3s cluster
+  when: not (k3s_cluster_init | default(true) | bool)
+  include_tasks: install_k3s_other_nodes.yml

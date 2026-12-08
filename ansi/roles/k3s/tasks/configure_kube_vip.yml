@@ -1,0 +1,52 @@
+- name: Remove the CriticalAddonsOnly taint from all nodes if present
+  command: k3s kubectl taint nodes --all CriticalAddonsOnly=true:NoExecute-
+  register: remove_critical_addons_taint
+  changed_when: remove_critical_addons_taint.rc == 0
+  failed_when: >-
+    remove_critical_addons_taint.rc != 0 and
+    'not found' not in ((remove_critical_addons_taint.stdout ~ remove_critical_addons_taint.stderr) | lower)
+
+- name: Ensure the Ansible-managed K3s manifest directory exists
+  file:
+    path: /etc/rancher/k3s/ansible
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install kube-vip RBAC manifest
+  get_url:
+    url: https://kube-vip.io/manifests/rbac.yaml
+    dest: /etc/rancher/k3s/ansible/kube-vip-rbac.yaml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install kube-vip control-plane DaemonSet manifest
+  template:
+    src: kube-vip.yml.j2
+    dest: /etc/rancher/k3s/ansible/kube-vip.yaml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Apply kube-vip RBAC
+  command: k3s kubectl apply -f /etc/rancher/k3s/ansible/kube-vip-rbac.yaml
+  register: kube_vip_rbac_apply
+  changed_when: "'created' in kube_vip_rbac_apply.stdout or 'configured' in kube_vip_rbac_apply.stdout"
+
+- name: Apply kube-vip DaemonSet
+  command: k3s kubectl apply -f /etc/rancher/k3s/ansible/kube-vip.yaml
+  register: kube_vip_apply
+  changed_when: "'created' in kube_vip_apply.stdout or 'configured' in kube_vip_apply.stdout"
+
+- name: Wait for the kube-vip DaemonSet to become ready
+  command: k3s kubectl rollout status daemonset/kube-vip-ds -n kube-system --timeout=180s
+  changed_when: false
+
+- name: Wait for the Kubernetes API to answer on the VIP
+  wait_for:
+    host: "{{ k3s_api_vip }}"
+    port: 6443
+    timeout: 120
+    delay: 5
