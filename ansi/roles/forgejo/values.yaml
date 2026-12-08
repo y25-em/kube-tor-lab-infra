@@ -18,3 +18,10 @@ ingress:
           pathType: Prefix
           port: http
   tls: []
+
+gitea:
+  admin:
+    username: terraform
+    password: ""
+    email: terraform@home.arpa
+    passwordMode: initialOnlyNoReset

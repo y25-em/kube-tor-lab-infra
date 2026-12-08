@@ -1,0 +1,22 @@
+forgejo_host      = "http://forgejo.home.arpa"
+forgejo_api_token = ""
+repository_owner  = "terraform"
+
+push_mirrors = {
+  "gitops" = {
+    remote_address  = "https://github.com/example/repo-one.git"
+    remote_username = ""
+    remote_password = "pat"
+    branch_filter   = ""
+    interval        = "1h0m0s"
+    sync_on_commit  = true
+  }
+  "apps" = {
+    remote_address  = "https://github.com/example/repo-two.git"
+    remote_username = ""
+    remote_password = "pat"
+    branch_filter   = ""
+    interval        = "1h0m0s"
+    sync_on_commit  = true
+  }
+}
