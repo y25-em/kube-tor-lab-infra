@@ -1,0 +1,94 @@
+- name: Install NFS server and client packages
+  ansible.builtin.apt:
+    name: "{{ ['nfs-common'] + (['nfs-kernel-server'] if nfs_node_is_server | bool else []) }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: inventory_hostname != 'localhost'
+
+- name: Create the NFS export directory
+  ansible.builtin.file:
+    path: "{{ nfs_export_path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when:
+    - inventory_hostname != 'localhost'
+    - nfs_node_is_server | bool
+
+- name: Ensure the NFS exports configuration directory exists
+  ansible.builtin.file:
+    path: /etc/exports.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when:
+    - inventory_hostname != 'localhost'
+    - nfs_node_is_server | bool
+
+- name: Configure the Kubernetes NFS export
+  ansible.builtin.template:
+    src: kubernetes.exports.j2
+    dest: /etc/exports.d/kubernetes.exports
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - inventory_hostname != 'localhost'
+    - nfs_node_is_server | bool
+  notify: Reload NFS exports
+
+- name: Enable and start the NFS server
+  ansible.builtin.systemd:
+    name: nfs-kernel-server
+    enabled: true
+    state: started
+  when:
+    - inventory_hostname != 'localhost'
+    - nfs_node_is_server | bool
+
+- name: Flush export handlers before installing the CSI driver
+  ansible.builtin.meta: flush_handlers
+
+- name: Require an explicit kubeconfig for the NFS CSI driver
+  ansible.builtin.assert:
+    that:
+      - nfs_kubeconfig | length > 0
+    fail_msg: Define KUBECONFIG to point to this cluster before running this playbook.
+  when: inventory_hostname == 'localhost'
+
+- name: Add the NFS CSI Helm repository
+  kubernetes.core.helm_repository:
+    name: "{{ nfs_chart_repository_name }}"
+    repo_url: "{{ nfs_chart_repository_url }}"
+  when: inventory_hostname == 'localhost'
+
+- name: Install the NFS CSI driver and StorageClass
+  kubernetes.core.helm:
+    name: csi-driver-nfs
+    chart_ref: "{{ nfs_chart_ref }}"
+    chart_version: "{{ nfs_chart_version }}"
+    release_namespace: "{{ nfs_namespace }}"
+    create_namespace: true
+    values: "{{ lookup('template', role_path + '/templates/values.yaml.j2') | from_yaml }}"
+    wait: true
+  environment:
+    KUBECONFIG: "{{ nfs_kubeconfig }}"
+  when: inventory_hostname == 'localhost'
+
+- name: Mark local-path as non-default
+  kubernetes.core.k8s:
+    state: patched
+    definition:
+      apiVersion: storage.k8s.io/v1
+      kind: StorageClass
+      metadata:
+        name: local-path
+        annotations:
+          storageclass.kubernetes.io/is-default-class: "false"
+  environment:
+    KUBECONFIG: "{{ nfs_kubeconfig }}"
+  when: inventory_hostname == 'localhost'
+

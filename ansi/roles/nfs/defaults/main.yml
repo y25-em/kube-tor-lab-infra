@@ -1,0 +1,12 @@
+nfs_server_host: "{{ groups['nodes'][0] }}"
+nfs_server_address: "{{ hostvars[nfs_server_host].ansible_host }}"
+nfs_export_path: /srv/nfs/kubernetes
+nfs_export_network: 192.168.139.0/24
+nfs_node_is_server: false
+nfs_namespace: kube-system
+nfs_chart_repository_name: csi-driver-nfs
+nfs_chart_repository_url: https://kubernetes-csi.github.io/csi-driver-nfs
+nfs_chart_ref: csi-driver-nfs/csi-driver-nfs
+nfs_chart_version: "4.13.6"
+nfs_storage_class_name: nfs
+nfs_kubeconfig: "{{ lookup('env', 'KUBECONFIG') }}"

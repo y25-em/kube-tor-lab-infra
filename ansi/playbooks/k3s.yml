@@ -30,3 +30,21 @@
       import_role:
         name: k3s
         tasks_from: configure_kube_vip.yml
+
+- name: Configure NFS server and clients
+  hosts: nodes
+  become: true
+  any_errors_fatal: true
+  vars:
+    nfs_server_host: "{{ groups['nodes'][0] }}"
+    nfs_node_is_server: "{{ inventory_hostname == nfs_server_host }}"
+  roles:
+    - nfs
+
+- name: Install NFS CSI driver and default StorageClass
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  roles:
+    - nfs

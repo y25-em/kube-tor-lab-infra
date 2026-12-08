@@ -1,0 +1,14 @@
+---
+storageClass:
+  create: true
+  name: {{ nfs_storage_class_name }}
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+  parameters:
+    server: "{{ nfs_server_address }}"
+    share: {{ nfs_export_path }}
+    mountPermissions: "0777"
+  reclaimPolicy: Retain
+  volumeBindingMode: Immediate
+  mountOptions:
+    - nfsvers=4.1
