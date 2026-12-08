@@ -55,6 +55,16 @@ Add vault.home.arpa in hosts file
 
 The token is in vault-init.json (last line)
 
+Argo CD:
+- Add `argocd.home.arpa` to `/etc/hosts`
+
+- Get the initial admin password:
+```bash
+kubectl -n argocd get secret argocd-initial-admin-secret \
+  -o jsonpath='{.data.password}' | base64 --decode
+```
+- Open `http://argocd.home.arpa`
+
 # v2:
 Passer a un cluster de tools et un cluster d’app
 

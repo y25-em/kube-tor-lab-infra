@@ -1,1 +1,7 @@
-# Playbook for deploying ArgoCD
+---
+- name: Install Argo CD directly with Helm
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - argocd

@@ -1,0 +1,49 @@
+- name: Require an explicit kubeconfig for Argo CD
+  ansible.builtin.assert:
+    that:
+      - argocd_kubeconfig | length > 0
+    fail_msg: Define KUBECONFIG to point to the cluster's kubeconfig before running this playbook.
+
+- name: Create the Argo CD namespace
+  kubernetes.core.k8s:
+    kubeconfig: "{{ argocd_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ argocd_namespace }}"
+
+- name: Add the Argo Helm repository
+  kubernetes.core.helm_repository:
+    name: "{{ argocd_chart_repo_name }}"
+    repo_url: "{{ argocd_chart_repo_url }}"
+  environment:
+    KUBECONFIG: "{{ argocd_kubeconfig }}"
+
+- name: Install or upgrade Argo CD
+  kubernetes.core.helm:
+    name: argocd
+    chart_ref: "{{ argocd_chart_ref }}"
+    chart_version: "{{ argocd_chart_version }}"
+    release_namespace: "{{ argocd_namespace }}"
+    create_namespace: false
+    values: "{{ lookup('template', role_path + '/templates/argocd-values.yaml.j2') | from_yaml }}"
+    wait: true
+    timeout: 10m
+  environment:
+    KUBECONFIG: "{{ argocd_kubeconfig }}"
+
+- name: Install or upgrade the Argo CD applications chart
+  kubernetes.core.helm:
+    name: argocd-apps
+    chart_ref: "{{ argocd_apps_chart_ref }}"
+    chart_version: "{{ argocd_apps_chart_version }}"
+    release_namespace: "{{ argocd_namespace }}"
+    create_namespace: false
+    values: "{{ lookup('template', role_path + '/templates/argocd-apps-values.yaml.j2') | from_yaml }}"
+    wait: true
+    timeout: 10m
+  environment:
+    KUBECONFIG: "{{ argocd_kubeconfig }}"
+  when: argocd_apps_enabled | bool

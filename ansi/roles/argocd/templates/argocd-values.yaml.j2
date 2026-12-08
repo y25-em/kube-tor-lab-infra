@@ -1,0 +1,24 @@
+global:
+  domain: {{ argocd_hostname }}
+
+dex:
+  enabled: false
+
+configs:
+  cm:
+    admin.enabled: true
+  params:
+    server.insecure: "true"
+
+server:
+  replicas: 1
+  service:
+    type: ClusterIP
+  ingress:
+    enabled: true
+    controller: generic
+    ingressClassName: traefik
+    hostname: {{ argocd_hostname }}
+    path: /
+    pathType: Prefix
+    tls: false

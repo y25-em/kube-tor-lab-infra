@@ -1,0 +1,17 @@
+argocd_namespace: argocd
+argocd_hostname: argocd.home.arpa
+argocd_kubeconfig: "{{ lookup('env', 'KUBECONFIG') }}"
+
+argocd_chart_repo_name: argo
+argocd_chart_repo_url: https://argoproj.github.io/argo-helm
+argocd_chart_ref: argo/argo-cd
+argocd_chart_version: "10.20.6"
+
+argocd_apps_chart_ref: argo/argocd-apps
+argocd_apps_chart_version: "2.0.10"
+argocd_apps_enabled: true
+
+argocd_applications: {}
+argocd_projects: {}
+argocd_applicationsets: {}
+argocd_applications_item_templates: []

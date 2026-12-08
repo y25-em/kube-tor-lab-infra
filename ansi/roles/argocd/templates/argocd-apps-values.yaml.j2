@@ -1,0 +1,4 @@
+applications: {{ argocd_applications | to_json }}
+projects: {{ argocd_projects | to_json }}
+applicationsets: {{ argocd_applicationsets | to_json }}
+itemTemplates: {{ argocd_applications_item_templates | to_json }}
