@@ -1,50 +1,10 @@
-- name: Initialize the first K3s server
-  hosts: "{{ groups['nodes'][0] }}"
-  become: true
-  pre_tasks:
-    - name: Require an odd number of at least three K3s servers
-      assert:
-        that:
-          - groups['nodes'] | length >= 3
-          - groups['nodes'] | length % 2 == 1
-          - k3s_api_vip is defined
-          - k3s_api_vip not in (groups['nodes'] | map('extract', hostvars, 'ansible_host') | list)
-        fail_msg: "Use an odd number of at least three servers and define a unique API VIP on their subnet."
-  roles:
-    - k3s
-
-- name: Join the remaining K3s servers
-  hosts: "{{ groups['nodes'][1:] | join(':') }}"
-  become: true
-  serial: 1
-  roles:
-    - role: k3s
-      vars:
-        k3s_cluster_init: false
-
-- name: Configure kube-vip as the Kubernetes API endpoint
-  hosts: "{{ groups['nodes'][0] }}"
-  become: true
-  tasks:
-    - name: Deploy the kube-vip role tasks
-      import_role:
-        name: k3s
-        tasks_from: configure_kube_vip.yml
-
-- name: Configure NFS server and clients
-  hosts: nodes
-  become: true
-  any_errors_fatal: true
+---
+- name: Configure the tools K3s cluster
+  ansible.builtin.import_playbook: k3s-cluster.yml
   vars:
-    nfs_server_host: "{{ groups['nodes'][0] }}"
-    nfs_node_is_server: "{{ inventory_hostname == nfs_server_host }}"
-  roles:
-    - nfs
+    k3s_cluster: tools
 
-- name: Install NFS CSI driver and default StorageClass
-  hosts: localhost
-  connection: local
-  gather_facts: false
-  any_errors_fatal: true
-  roles:
-    - nfs
+- name: Configure the apps K3s cluster
+  ansible.builtin.import_playbook: k3s-cluster.yml
+  vars:
+    k3s_cluster: apps

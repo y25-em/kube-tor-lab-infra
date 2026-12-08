@@ -1,0 +1,20 @@
+---
+- name: Configure the NFS server and tools cluster clients
+  hosts: tools
+  become: true
+  any_errors_fatal: true
+  vars:
+    nfs_server_host: "{{ groups['tools'][0] }}"
+    nfs_node_is_server: "{{ inventory_hostname == nfs_server_host }}"
+  roles:
+    - nfs
+
+- name: Install the NFS CSI driver in the tools cluster
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    nfs_kubeconfig: "{{ lookup('env', 'TOOLS_KUBECONFIG') }}"
+  roles:
+    - nfs

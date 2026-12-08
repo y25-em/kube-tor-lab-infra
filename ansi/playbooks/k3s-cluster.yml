@@ -1,0 +1,105 @@
+---
+- name: Initialize the first server
+  hosts: "{{ groups[k3s_cluster][0] }}"
+  become: true
+  pre_tasks:
+    - name: Require a valid K3s cluster contract
+      ansible.builtin.assert:
+        that:
+          - k3s_cluster in groups
+          - groups[k3s_cluster] | length >= 3
+          - groups[k3s_cluster] | length % 2 == 1
+          - k3s_api_vip is defined
+          - k3s_api_vip not in (groups[k3s_cluster] | map('extract', hostvars, 'lab_ip') | list)
+        fail_msg: "Use a cluster group with at least three servers and a unique API VIP."
+  roles:
+    - k3s
+
+- name: Join the remaining servers
+  hosts: "{{ groups[k3s_cluster][1:] | join(':') }}"
+  become: true
+  serial: 1
+  roles:
+    - role: k3s
+      vars:
+        k3s_cluster_init: false
+
+- name: Configure kube-vip as the Kubernetes API endpoint
+  hosts: "{{ groups[k3s_cluster][0] }}"
+  become: true
+  tasks:
+    - name: Deploy kube-vip
+      ansible.builtin.import_role:
+        name: k3s
+        tasks_from: configure_kube_vip.yml
+
+    - name: Read the local K3s kubeconfig
+      ansible.builtin.slurp:
+        src: /etc/rancher/k3s/k3s.yaml
+      register: k3s_local_kubeconfig
+      no_log: true
+
+    - name: Parse the local K3s kubeconfig
+      ansible.builtin.set_fact:
+        k3s_source_kubeconfig: "{{ k3s_local_kubeconfig.content | b64decode | from_yaml }}"
+      no_log: true
+
+    - name: Build the named cluster kubeconfig
+      ansible.builtin.set_fact:
+        k3s_exported_kubeconfig:
+          apiVersion: "{{ k3s_source_kubeconfig.apiVersion }}"
+          kind: "{{ k3s_source_kubeconfig.kind }}"
+          clusters:
+            - name: "{{ k3s_cluster }}"
+              cluster:
+                certificate-authority-data: "{{ k3s_source_kubeconfig.clusters[0].cluster['certificate-authority-data'] }}"
+                server: "https://{{ k3s_api_vip }}:6443"
+          contexts:
+            - name: "{{ k3s_cluster }}"
+              context:
+                cluster: "{{ k3s_cluster }}"
+                user: "{{ k3s_cluster }}"
+          current-context: "{{ k3s_cluster }}"
+          users:
+            - name: "{{ k3s_cluster }}"
+              user: "{{ k3s_source_kubeconfig.users[0].user }}"
+          preferences: {}
+      no_log: true
+
+    - name: Create the local kubeconfig directory
+      ansible.builtin.file:
+        path: "{{ lookup('env', 'HOME') }}/.kube/kubetor-lab"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false
+
+    - name: Write the restricted cluster kubeconfig
+      ansible.builtin.copy:
+        content: "{{ k3s_exported_kubeconfig | to_nice_yaml(indent=2) }}"
+        dest: "{{ lookup('env', 'HOME') }}/.kube/kubetor-lab/{{ k3s_cluster }}.yaml"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Verify the cluster through the local K3s API
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - get
+          - nodes
+          - --no-headers
+      register: k3s_nodes
+      changed_when: false
+      retries: 12
+      delay: 5
+      until: k3s_nodes.rc == 0
+
+    - name: Require three Ready nodes
+      ansible.builtin.assert:
+        that:
+          - k3s_nodes.stdout_lines | length == 3
+          - k3s_nodes.stdout | regex_findall('Ready') | length == 3
+        fail_msg: "Expected exactly three Ready nodes in the {{ k3s_cluster }} cluster."

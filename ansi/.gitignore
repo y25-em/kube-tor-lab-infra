@@ -18,3 +18,9 @@
 /vault-password-file
 *.pem
 *.key
+
+# External bootstrap contract and generated kubeconfigs
+/bootstrap.yml
+/bootstrap.yml.*
+/kubeconfigs/
+!/bootstrap.vars.example.yml

@@ -1,0 +1,21 @@
+---
+bootstrap_vault_file: "~/.config/kubetor-lab/bootstrap.yml.vault"
+ansible_vault_password_file: "~/.config/kubetor-lab/bootstrap-password"
+
+tools_kubeconfig: "~/.kube/kubetor-lab/tools.yaml"
+apps_kubeconfig: "~/.kube/kubetor-lab/apps.yaml"
+
+tools_api_vip: "192.0.2.13"
+tools_ingress_vip: "192.0.2.14"
+apps_api_vip: "192.0.2.23"
+apps_ingress_vip: "192.0.2.24"
+
+tools_domain: "tools.home.arpa"
+apps_domain: "apps.home.arpa"
+
+tools_pod_cidr: "10.42.0.0/16"
+tools_service_cidr: "10.43.0.0/16"
+apps_pod_cidr: "10.52.0.0/16"
+apps_service_cidr: "10.53.0.0/16"
+
+github_mirrors_enabled: false
