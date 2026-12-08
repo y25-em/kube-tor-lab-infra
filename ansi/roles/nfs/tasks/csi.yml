@@ -1,0 +1,37 @@
+---
+- name: Require an explicit kubeconfig for the NFS CSI driver
+  ansible.builtin.assert:
+    that:
+      - nfs_kubeconfig | length > 0
+    fail_msg: Define the cluster kubeconfig before installing the NFS CSI driver.
+
+- name: Add the NFS CSI Helm repository
+  kubernetes.core.helm_repository:
+    name: "{{ nfs_chart_repository_name }}"
+    repo_url: "{{ nfs_chart_repository_url }}"
+
+- name: Install the NFS CSI driver and StorageClass
+  kubernetes.core.helm:
+    name: csi-driver-nfs
+    chart_ref: "{{ nfs_chart_ref }}"
+    chart_version: "{{ nfs_chart_version }}"
+    release_namespace: "{{ nfs_namespace }}"
+    create_namespace: true
+    values: "{{ lookup('template', role_path + '/templates/values.yaml.j2') | from_yaml }}"
+    wait: true
+    timeout: 10m
+  environment:
+    KUBECONFIG: "{{ nfs_kubeconfig }}"
+
+- name: Mark local-path as non-default
+  kubernetes.core.k8s:
+    state: patched
+    definition:
+      apiVersion: storage.k8s.io/v1
+      kind: StorageClass
+      metadata:
+        name: local-path
+        annotations:
+          storageclass.kubernetes.io/is-default-class: "false"
+  environment:
+    KUBECONFIG: "{{ nfs_kubeconfig }}"

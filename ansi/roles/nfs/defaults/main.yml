@@ -1,7 +1,15 @@
 nfs_server_host: "{{ groups['tools'][0] }}"
 nfs_server_address: "{{ hostvars[nfs_server_host].lab_ip | default(hostvars[nfs_server_host].ansible_host) }}"
-nfs_export_path: /srv/nfs/kubernetes
+nfs_export_tools_path: /srv/nfs/tools
+nfs_export_apps_path: /srv/nfs/apps
+nfs_export_paths:
+  - "{{ nfs_export_tools_path }}"
+  - "{{ nfs_export_apps_path }}"
+nfs_export_path: "{{ nfs_export_tools_path }}"
 nfs_export_network: 192.168.139.0/24
+nfs_role_server: false
+nfs_role_clients: false
+nfs_role_csi: false
 nfs_node_is_server: false
 nfs_namespace: kube-system
 nfs_chart_repository_name: csi-driver-nfs

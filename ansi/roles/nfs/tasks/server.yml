@@ -1,0 +1,44 @@
+---
+- name: Install the NFS server packages
+  ansible.builtin.apt:
+    name:
+      - nfs-kernel-server
+      - nfs-common
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the tools and apps NFS export directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ nfs_export_paths }}"
+
+- name: Ensure the NFS exports configuration directory exists
+  ansible.builtin.file:
+    path: /etc/exports.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure the Kubernetes NFS exports
+  ansible.builtin.template:
+    src: kubernetes.exports.j2
+    dest: /etc/exports.d/kubernetes.exports
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload NFS exports
+
+- name: Enable and start the NFS server
+  ansible.builtin.systemd:
+    name: nfs-kernel-server
+    enabled: true
+    state: started
+
+- name: Flush NFS export handlers
+  ansible.builtin.meta: flush_handlers

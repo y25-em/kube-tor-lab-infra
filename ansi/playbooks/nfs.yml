@@ -1,11 +1,19 @@
 ---
-- name: Configure the NFS server and tools cluster clients
-  hosts: tools
+- name: Configure the NFS server
+  hosts: "{{ groups['tools'][0] }}"
   become: true
   any_errors_fatal: true
   vars:
-    nfs_server_host: "{{ groups['tools'][0] }}"
-    nfs_node_is_server: "{{ inventory_hostname == nfs_server_host }}"
+    nfs_role_server: true
+  roles:
+    - nfs
+
+- name: Install NFS clients on both clusters
+  hosts: k3s
+  become: true
+  any_errors_fatal: true
+  vars:
+    nfs_role_clients: true
   roles:
     - nfs
 
@@ -15,6 +23,20 @@
   gather_facts: false
   any_errors_fatal: true
   vars:
-    nfs_kubeconfig: "{{ lookup('env', 'TOOLS_KUBECONFIG') }}"
+    nfs_role_csi: true
+    nfs_export_path: "{{ nfs_export_tools_path }}"
+    nfs_kubeconfig: "{{ lookup('env', 'TOOLS_KUBECONFIG') | default(lookup('env', 'HOME') ~ '/.kube/kubetor-lab/tools.yaml', true) }}"
+  roles:
+    - nfs
+
+- name: Install the NFS CSI driver in the apps cluster
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    nfs_role_csi: true
+    nfs_export_path: "{{ nfs_export_apps_path }}"
+    nfs_kubeconfig: "{{ lookup('env', 'APPS_KUBECONFIG') | default(lookup('env', 'HOME') ~ '/.kube/kubetor-lab/apps.yaml', true) }}"
   roles:
     - nfs

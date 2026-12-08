@@ -1,2 +1,4 @@
-{# no_root_squash lets the CSI driver and Forgejo set ownership on PVC directories. Restrict this export to the lab subnet. #}
-{{ nfs_export_path }} {{ nfs_export_network }}(rw,sync,no_subtree_check,no_root_squash)
+{# no_root_squash lets the CSI driver set ownership on PVC directories. Restrict exports to the lab subnet. #}
+{% for export_path in nfs_export_paths %}
+{{ export_path }} {{ nfs_export_network }}(rw,sync,no_subtree_check,no_root_squash)
+{% endfor %}
