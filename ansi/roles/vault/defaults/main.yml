@@ -1,0 +1,12 @@
+vault_release_name: vault
+vault_namespace: vault
+vault_chart_repo_name: hashicorp
+vault_chart_repo_url: https://helm.releases.hashicorp.com
+vault_chart_ref: hashicorp/vault
+vault_chart_version: "0.35.0"
+vault_kubeconfig: "{{ lookup('env', 'KUBECONFIG') }}"
+vault_hostname: vault.home.arpa
+vault_storage_class: nfs
+vault_data_size: 10Gi
+vault_audit_size: 10Gi
+vault_replica_count: 3

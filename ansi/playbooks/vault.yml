@@ -1,1 +1,7 @@
-# Playbook for deploying Vault
+---
+- name: Install Vault directly with Helm
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - vault

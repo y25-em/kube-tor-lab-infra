@@ -1,0 +1,79 @@
+global:
+  tlsDisable: true
+
+injector:
+  enabled: false
+
+server:
+  image:
+    repository: hashicorp/vault
+    tag: "2.2.2"
+    pullPolicy: IfNotPresent
+
+  service:
+    enabled: true
+    port: 8200
+
+  dataStorage:
+    enabled: true
+    size: {{ vault_data_size }}
+    storageClass: {{ vault_storage_class }}
+    accessMode: ReadWriteOnce
+    mountPath: /vault/data
+
+  auditStorage:
+    enabled: true
+    size: {{ vault_audit_size }}
+    storageClass: {{ vault_storage_class }}
+    accessMode: ReadWriteOnce
+    mountPath: /vault/audit
+
+  standalone:
+    enabled: false
+
+  ha:
+    enabled: true
+    replicas: {{ vault_replica_count }}
+    raft:
+      enabled: true
+      setNodeId: true
+      config: |
+        ui = true
+
+        listener "tcp" {
+          tls_disable = 1
+          address = "[::]:8200"
+          cluster_address = "[::]:8201"
+        }
+
+        storage "raft" {
+          path = "/vault/data"
+
+          retry_join {
+            leader_api_addr = "http://vault-0.vault-internal:8200"
+          }
+
+          retry_join {
+            leader_api_addr = "http://vault-1.vault-internal:8200"
+          }
+
+          retry_join {
+            leader_api_addr = "http://vault-2.vault-internal:8200"
+          }
+        }
+
+        service_registration "kubernetes" {}
+
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    pathType: Prefix
+    activeService: true
+    hosts:
+      - host: {{ vault_hostname }}
+        paths: []
+    tls: []
+
+ui:
+  enabled: true
+  serviceType: ClusterIP
