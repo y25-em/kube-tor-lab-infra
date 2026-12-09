@@ -2,5 +2,11 @@ forgejo_release_name: forgejo
 forgejo_namespace: forgejo
 forgejo_chart_ref: oci://code.forgejo.org/forgejo-helm/forgejo
 forgejo_chart_version: "17.3.3"
-# Le chemin reste local à la machine et vient de la variable d'environnement KUBECONFIG.
-forgejo_kubeconfig: "{{ lookup('env', 'KUBECONFIG') }}"
+forgejo_kubeconfig: "{{ lookup('env', 'TOOLS_KUBECONFIG') | default(lookup('env', 'HOME') ~ '/.kube/kubetor-lab/tools.yaml', true) }}"
+forgejo_hostname: forgejo.tools.home.arpa
+forgejo_admin_username: terraform
+forgejo_admin_email: terraform@home.arpa
+forgejo_admin_password: ""
+forgejo_admin_secret_name: forgejo-admin
+forgejo_pat_secret_name: forgejo-automation
+forgejo_pat_vault_path: secret/data/forgejo/automation

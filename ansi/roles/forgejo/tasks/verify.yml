@@ -1,0 +1,17 @@
+---
+- name: Verify Forgejo API
+  ansible.builtin.uri:
+    url: "https://{{ forgejo_hostname }}/api/v1/version"
+    ca_path: "{{ lookup('env', 'HOME') }}/.config/kubetor-lab/pki/root.crt"
+    validate_certs: true
+    status_code: 200
+
+- name: Verify the Forgejo automation PAT
+  ansible.builtin.uri:
+    url: "https://{{ forgejo_hostname }}/api/v1/user"
+    ca_path: "{{ lookup('env', 'HOME') }}/.config/kubetor-lab/pki/root.crt"
+    validate_certs: true
+    headers:
+      Authorization: "token {{ forgejo_automation_pat }}"
+    status_code: 200
+  no_log: true

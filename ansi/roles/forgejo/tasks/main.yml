@@ -1,19 +1,12 @@
-- name: Ensure an explicit kubeconfig is provided
-  ansible.builtin.assert:
-    that:
-      - forgejo_kubeconfig | length > 0
-    fail_msg: >-
-      Define KUBECONFIG to point to the cluster's kubeconfig before running this playbook.
+---
+- name: Install Forgejo
+  ansible.builtin.include_tasks: install.yml
 
-- name: Install or upgrade Forgejo from its Helm chart
-  kubernetes.core.helm:
-    name: "{{ forgejo_release_name }}"
-    chart_ref: "{{ forgejo_chart_ref }}"
-    chart_version: "{{ forgejo_chart_version }}"
-    release_namespace: "{{ forgejo_namespace }}"
-    create_namespace: true
-    values: "{{ lookup('file', role_path + '/values.yaml') | from_yaml }}"
-    wait: true
-    timeout: 10m
-  environment:
-    KUBECONFIG: "{{ forgejo_kubeconfig }}"
+- name: Read or generate Forgejo bootstrap identity
+  ansible.builtin.include_tasks: identity.yml
+
+- name: Create or reconcile the Forgejo automation PAT
+  ansible.builtin.include_tasks: automation.yml
+
+- name: Verify Forgejo
+  ansible.builtin.include_tasks: verify.yml

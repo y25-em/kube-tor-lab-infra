@@ -1,0 +1,95 @@
+---
+- name: Wait for Forgejo HTTP
+  ansible.builtin.uri:
+    url: "https://{{ forgejo_hostname }}/api/v1/version"
+    ca_path: "{{ lookup('env', 'HOME') }}/.config/kubetor-lab/pki/root.crt"
+    validate_certs: true
+    status_code: 200
+  register: forgejo_api
+  until: forgejo_api.status == 200
+  retries: 60
+  delay: 5
+
+- name: Check the Forgejo automation Secret
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ forgejo_kubeconfig }}"
+    api_version: v1
+    kind: Secret
+    namespace: "{{ forgejo_namespace }}"
+    name: "{{ forgejo_pat_secret_name }}"
+  register: forgejo_pat_secret
+
+- name: Reuse an existing automation PAT
+  ansible.builtin.set_fact:
+    forgejo_automation_pat: "{{ forgejo_pat_secret.resources[0].data.token | b64decode }}"
+  when: forgejo_pat_secret.resources | length > 0
+  no_log: true
+
+- name: Create a Forgejo automation PAT once
+  ansible.builtin.uri:
+    url: "https://{{ forgejo_hostname }}/api/v1/users/{{ forgejo_admin_username }}/tokens"
+    method: POST
+    ca_path: "{{ lookup('env', 'HOME') }}/.config/kubetor-lab/pki/root.crt"
+    validate_certs: true
+    user: "{{ forgejo_admin_username }}"
+    password: "{{ forgejo_admin_password }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      name: kubetor-terraform
+      scopes:
+        - write:repository
+        - read:user
+    status_code: 201
+  register: forgejo_new_pat
+  when: forgejo_pat_secret.resources | length == 0
+  no_log: true
+
+- name: Save the new automation PAT
+  ansible.builtin.set_fact:
+    forgejo_automation_pat: "{{ forgejo_new_pat.json.sha1 }}"
+  when: forgejo_pat_secret.resources | length == 0
+  no_log: true
+
+- name: Store the Forgejo automation PAT Secret
+  kubernetes.core.k8s:
+    kubeconfig: "{{ forgejo_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: "{{ forgejo_pat_secret_name }}"
+        namespace: "{{ forgejo_namespace }}"
+      type: Opaque
+      data:
+        token: "{{ forgejo_automation_pat | b64encode }}"
+  no_log: true
+
+- name: Read the Vault automation token
+  ansible.builtin.shell:
+    cmd: "TMP=$(mktemp /tmp/vault-bootstrap.XXXXXX); chmod 600 \"$TMP\"; ansible-vault decrypt --vault-password-file ~/.ssh/kubetor-lab-vault-bootstrap.pass --output \"$TMP\" ~/.config/kubetor-lab/vault-bootstrap.yml.vault >/dev/null; python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[\"automation_token\"])' \"$TMP\"; rm -f \"$TMP\""
+  delegate_to: localhost
+  become: false
+  register: forgejo_vault_automation
+  changed_when: false
+  no_log: true
+
+- name: Store the Forgejo automation PAT in Vault
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ forgejo_kubeconfig }}"
+      - exec
+      - "-n"
+      - vault
+      - vault-0
+      - "--"
+      - sh
+      - -s
+    stdin: |
+      set -e
+      export VAULT_ADDR=http://127.0.0.1:8200
+      export VAULT_TOKEN='{{ forgejo_vault_automation.stdout }}'
+      vault kv put secret/forgejo/automation token='{{ forgejo_automation_pat }}' username='{{ forgejo_admin_username }}'
+  no_log: true

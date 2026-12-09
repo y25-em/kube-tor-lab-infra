@@ -41,6 +41,9 @@
       path "secret/data/apps/*" {
         capabilities = ["create", "read", "update", "delete", "list"]
       }
+      path "secret/data/forgejo/*" {
+        capabilities = ["create", "read", "update", "delete", "list"]
+      }
       POLICY
       vault policy write kubetor-automation /tmp/kubetor-automation-policy.hcl >/dev/null
       rm -f /tmp/kubetor-automation-policy.hcl

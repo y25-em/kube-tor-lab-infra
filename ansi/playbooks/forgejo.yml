@@ -1,7 +1,9 @@
 ---
-- name: Install Forgejo directly with Helm
-  hosts: localhost
-  connection: local
-  gather_facts: false
+- name: Install and bootstrap Forgejo
+  hosts: tools-node1
+  become: true
+  gather_facts: true
+  vars:
+    forgejo_kubeconfig: /etc/rancher/k3s/k3s.yaml
   roles:
     - forgejo

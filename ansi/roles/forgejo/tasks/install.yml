@@ -1,0 +1,48 @@
+---
+- name: Ensure an explicit tools kubeconfig is provided
+  ansible.builtin.assert:
+    that:
+      - forgejo_kubeconfig | length > 0
+    fail_msg: Define TOOLS_KUBECONFIG or use ~/.kube/kubetor-lab/tools.yaml.
+
+- name: Create the Forgejo namespace
+  kubernetes.core.k8s:
+    kubeconfig: "{{ forgejo_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ forgejo_namespace }}"
+
+- name: Issue the Forgejo wildcard certificate
+  kubernetes.core.k8s:
+    kubeconfig: "{{ forgejo_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: cert-manager.io/v1
+      kind: Certificate
+      metadata:
+        name: forgejo-wildcard
+        namespace: "{{ forgejo_namespace }}"
+      spec:
+        secretName: forgejo-wildcard-tls
+        issuerRef:
+          name: kubetor-tools-ca
+          kind: ClusterIssuer
+        dnsNames:
+          - "*.tools.home.arpa"
+
+- name: Wait for the Forgejo TLS Secret
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ forgejo_kubeconfig }}"
+      - wait
+      - "--for=condition=Ready"
+      - "certificate/forgejo-wildcard"
+      - "-n"
+      - "{{ forgejo_namespace }}"
+      - "--timeout=180s"
+  register: forgejo_tls_certificate
+  changed_when: false

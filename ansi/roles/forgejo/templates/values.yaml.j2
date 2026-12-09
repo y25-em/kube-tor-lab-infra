@@ -12,16 +12,20 @@ ingress:
   enabled: true
   className: traefik
   hosts:
-    - host: forgejo.home.arpa
+    - host: {{ forgejo_hostname }}
       paths:
         - path: /
           pathType: Prefix
           port: http
-  tls: []
+  tls:
+    - secretName: forgejo-wildcard-tls
+      hosts:
+        - {{ forgejo_hostname }}
 
 gitea:
   admin:
-    username: terraform
-    password: ""
-    email: terraform@home.arpa
+    existingSecret: {{ forgejo_admin_secret_name }}
+    username: {{ forgejo_admin_username }}
+    password: {{ forgejo_admin_password | quote }}
+    email: {{ forgejo_admin_email }}
     passwordMode: initialOnlyNoReset

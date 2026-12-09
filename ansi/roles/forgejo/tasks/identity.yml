@@ -1,0 +1,57 @@
+---
+- name: Check for an existing Forgejo admin Secret
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ forgejo_kubeconfig }}"
+    api_version: v1
+    kind: Secret
+    namespace: "{{ forgejo_namespace }}"
+    name: "{{ forgejo_admin_secret_name }}"
+  register: forgejo_admin_secret
+
+- name: Generate Forgejo admin password once
+  ansible.builtin.set_fact:
+    forgejo_admin_password: "{{ lookup('password', '/dev/null', length=32, chars='ascii_letters,digits') }}"
+  when: forgejo_admin_secret.resources | length == 0
+  no_log: true
+
+- name: Read existing Forgejo admin password
+  ansible.builtin.set_fact:
+    forgejo_admin_password: "{{ forgejo_admin_secret.resources[0].data.password | b64decode }}"
+  when: forgejo_admin_secret.resources | length > 0
+  no_log: true
+
+- name: Store the Forgejo admin Secret
+  kubernetes.core.k8s:
+    kubeconfig: "{{ forgejo_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: "{{ forgejo_admin_secret_name }}"
+        namespace: "{{ forgejo_namespace }}"
+        labels:
+          app.kubernetes.io/managed-by: Helm
+        annotations:
+          meta.helm.sh/release-name: "{{ forgejo_release_name }}"
+          meta.helm.sh/release-namespace: "{{ forgejo_namespace }}"
+      type: Opaque
+      data:
+        username: "{{ forgejo_admin_username | b64encode }}"
+        password: "{{ forgejo_admin_password | b64encode }}"
+        email: "{{ forgejo_admin_email | b64encode }}"
+  no_log: true
+
+- name: Install or upgrade Forgejo from its Helm chart
+  kubernetes.core.helm:
+    name: "{{ forgejo_release_name }}"
+    chart_ref: "{{ forgejo_chart_ref }}"
+    chart_version: "{{ forgejo_chart_version }}"
+    release_namespace: "{{ forgejo_namespace }}"
+    create_namespace: false
+    values: "{{ lookup('template', role_path + '/templates/values.yaml.j2') | from_yaml }}"
+    wait: true
+    timeout: 10m
+  environment:
+    KUBECONFIG: "{{ forgejo_kubeconfig }}"
+
