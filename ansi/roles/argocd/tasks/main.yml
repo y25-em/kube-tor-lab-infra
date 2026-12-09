@@ -1,49 +1,95 @@
-- name: Require an explicit kubeconfig for Argo CD
+---
+- name: Require explicit kubeconfigs
   ansible.builtin.assert:
     that:
-      - argocd_kubeconfig | length > 0
-    fail_msg: Define KUBECONFIG to point to the cluster's kubeconfig before running this playbook.
+      - argocd_tools_kubeconfig | length > 0
+      - argocd_apps_kubeconfig | length > 0
 
-- name: Create the Argo CD namespace
-  kubernetes.core.k8s:
-    kubeconfig: "{{ argocd_kubeconfig }}"
-    state: present
-    definition:
+- name: Create Argo CD namespace and server certificate
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ argocd_tools_kubeconfig }}"
+      - apply
+      - -f
+      - "-"
+    stdin: |
       apiVersion: v1
       kind: Namespace
       metadata:
-        name: "{{ argocd_namespace }}"
+        name: {{ argocd_namespace }}
+      ---
+      apiVersion: cert-manager.io/v1
+      kind: Certificate
+      metadata:
+        name: argocd-server-tls
+        namespace: {{ argocd_namespace }}
+      spec:
+        secretName: argocd-server-tls
+        duration: 2160h
+        renewBefore: 720h
+        issuerRef:
+          name: kubetor-tools-ca
+          kind: ClusterIssuer
+        dnsNames:
+          - {{ argocd_hostname }}
 
-- name: Add the Argo Helm repository
-  kubernetes.core.helm_repository:
-    name: "{{ argocd_chart_repo_name }}"
-    repo_url: "{{ argocd_chart_repo_url }}"
-  environment:
-    KUBECONFIG: "{{ argocd_kubeconfig }}"
+- name: Configure Forgejo credentials
+  ansible.builtin.include_tasks: forgejo.yml
+
+- name: Register the apps cluster
+  ansible.builtin.include_tasks: apps-cluster.yml
+
+- name: Reset the Argo CD Redis secret-init hook
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ argocd_tools_kubeconfig }}"
+      - delete
+      - job
+      - argocd-redis-secret-init
+      - "-n"
+      - "{{ argocd_namespace }}"
+      - --ignore-not-found
+  changed_when: false
 
 - name: Install or upgrade Argo CD
-  kubernetes.core.helm:
-    name: argocd
-    chart_ref: "{{ argocd_chart_ref }}"
-    chart_version: "{{ argocd_chart_version }}"
-    release_namespace: "{{ argocd_namespace }}"
-    create_namespace: false
-    values: "{{ lookup('template', role_path + '/templates/argocd-values.yaml.j2') | from_yaml }}"
-    wait: true
-    timeout: 10m
-  environment:
-    KUBECONFIG: "{{ argocd_kubeconfig }}"
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      helm repo add argo {{ argocd_chart_repo_url }} >/dev/null 2>&1 || true
+      helm repo update argo >/dev/null
+      values=$(mktemp /tmp/argocd-values.XXXXXX)
+      chmod 600 "$values"
+      trap 'rm -f "$values"' EXIT
+      cat >"$values" <<'VALUES'
+      {{ lookup('template', role_path + '/templates/argocd-values.yaml.j2') }}
+      VALUES
+      helm --kubeconfig={{ argocd_tools_kubeconfig }} upgrade --install argocd {{ argocd_chart_ref }} \
+        --namespace {{ argocd_namespace }} --create-namespace --version {{ argocd_chart_version }} \
+        --values "$values"
+      rm -f "$values"
 
-- name: Install or upgrade the Argo CD applications chart
-  kubernetes.core.helm:
-    name: argocd-apps
-    chart_ref: "{{ argocd_apps_chart_ref }}"
-    chart_version: "{{ argocd_apps_chart_version }}"
-    release_namespace: "{{ argocd_namespace }}"
-    create_namespace: false
-    values: "{{ lookup('template', role_path + '/templates/argocd-apps-values.yaml.j2') | from_yaml }}"
-    wait: true
-    timeout: 10m
-  environment:
-    KUBECONFIG: "{{ argocd_kubeconfig }}"
+- name: Install or upgrade Argo CD applications
   when: argocd_apps_enabled | bool
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      values=$(mktemp /tmp/argocd-apps-values.XXXXXX)
+      chmod 600 "$values"
+      trap 'rm -f "$values"' EXIT
+      cat >"$values" <<'VALUES'
+      {{ lookup('template', role_path + '/templates/argocd-apps-values.yaml.j2') }}
+      VALUES
+      helm --kubeconfig={{ argocd_tools_kubeconfig }} upgrade --install argocd-apps {{ argocd_apps_chart_ref }} \
+        --namespace {{ argocd_namespace }} --create-namespace --version {{ argocd_apps_chart_version }} \
+        --values "$values"
+      rm -f "$values"
+
+- name: Restart and wait for Argo CD deployments
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      kubectl --kubeconfig={{ argocd_tools_kubeconfig }} rollout restart deployment/argocd-repo-server -n {{ argocd_namespace }}
+      kubectl --kubeconfig={{ argocd_tools_kubeconfig }} wait --for=condition=Available deployment --all \
+        -n {{ argocd_namespace }} --timeout=300s

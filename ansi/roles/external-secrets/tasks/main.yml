@@ -1,0 +1,202 @@
+---
+- name: Require explicit ESO kubeconfigs
+  ansible.builtin.assert:
+    that:
+      - eso_tools_kubeconfig | length > 0
+      - eso_apps_kubeconfig | length > 0
+
+- name: Install External Secrets in both clusters
+  ansible.builtin.shell:
+    cmd: >-
+      helm repo add external-secrets {{ eso_chart_repo_url }} >/dev/null 2>&1 || true &&
+      helm repo update external-secrets >/dev/null &&
+      helm --kubeconfig={{ item.kubeconfig }} upgrade --install external-secrets {{ eso_chart_ref }}
+      --namespace {{ eso_namespace }} --create-namespace --version {{ eso_chart_version }}
+      --set installCRDs=true --wait --timeout=10m
+  loop:
+    - name: tools
+      kubeconfig: "{{ eso_tools_kubeconfig }}"
+    - name: apps
+      kubeconfig: "{{ eso_apps_kubeconfig }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Create ESO namespaces and Vault reviewer identities
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ item.kubeconfig }}"
+      - apply
+      - -f
+      - "-"
+    stdin: |
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: {{ eso_namespace }}
+      ---
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: vault-auth
+        namespace: {{ eso_namespace }}
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata:
+        name: vault-auth-delegator-{{ item.name }}
+      roleRef:
+        apiGroup: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: system:auth-delegator
+      subjects:
+        - kind: ServiceAccount
+          name: vault-auth
+          namespace: {{ eso_namespace }}
+      ---
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: vault-auth-token
+        namespace: {{ eso_namespace }}
+        annotations:
+          kubernetes.io/service-account.name: vault-auth
+      type: kubernetes.io/service-account-token
+  loop:
+    - name: tools
+      kubeconfig: "{{ eso_tools_kubeconfig }}"
+    - name: apps
+      kubeconfig: "{{ eso_apps_kubeconfig }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Read Vault reviewer tokens
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ item.kubeconfig }}"
+      - get
+      - secret
+      - vault-auth-token
+      - "-n"
+      - "{{ eso_namespace }}"
+      - "-o"
+      - "jsonpath={.data.token}"
+  loop:
+    - name: tools
+      kubeconfig: "{{ eso_tools_kubeconfig }}"
+    - name: apps
+      kubeconfig: "{{ eso_apps_kubeconfig }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: eso_reviewer_tokens
+  changed_when: false
+  until:
+    - eso_reviewer_tokens.stdout | length > 0
+  retries: 30
+  delay: 2
+  no_log: true
+
+- name: Decode reviewer tokens and cluster CAs
+  ansible.builtin.set_fact:
+    eso_tools_reviewer_jwt: "{{ eso_reviewer_tokens.results[0].stdout | b64decode }}"
+    eso_apps_reviewer_jwt: "{{ eso_reviewer_tokens.results[1].stdout | b64decode }}"
+    eso_tools_ca_pem: "{{ (lookup('file', eso_tools_kubeconfig) | from_yaml).clusters[0].cluster['certificate-authority-data'] | b64decode }}"
+    eso_apps_ca_pem: "{{ (lookup('file', eso_apps_kubeconfig) | from_yaml).clusters[0].cluster['certificate-authority-data'] | b64decode }}"
+  no_log: true
+
+- name: Set Vault bootstrap paths
+  ansible.builtin.set_fact:
+    vault_bootstrap_file: "{{ eso_vault_bootstrap_file }}"
+    vault_bootstrap_passphrase_file: "{{ eso_vault_bootstrap_passphrase_file }}"
+  no_log: true
+
+- name: Read Vault bootstrap material
+  ansible.builtin.include_tasks: "{{ role_path }}/../vault/tasks/read_bootstrap.yml"
+
+- name: Configure Vault Kubernetes auth and ESO policies
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ eso_tools_kubeconfig }}"
+      - exec
+      - "-i"
+      - "-n"
+      - vault
+      - vault-0
+      - "--"
+      - sh
+      - -s
+    stdin: |
+      set -e
+      export VAULT_ADDR=http://127.0.0.1:8200
+      admin_token="$(
+        printf '%s' '{{ vault_bootstrap_material.admin_password }}' |
+        vault login -method=userpass -path=userpass -no-store -token-only \
+          username={{ vault_bootstrap_material.admin_username }} password=-
+      )"
+      export VAULT_TOKEN="$admin_token"
+
+      printf '%s\n' 'path "secret/data/gitops/*" { capabilities = ["read"] } path "secret/metadata/gitops/*" { capabilities = ["read", "list"] }' |
+        vault policy write {{ eso_tools_policy_name }} - >/dev/null
+      printf '%s\n' 'path "secret/data/apps/*" { capabilities = ["read"] } path "secret/metadata/apps/*" { capabilities = ["read", "list"] }' |
+        vault policy write {{ eso_apps_policy_name }} - >/dev/null
+
+      vault auth enable -path={{ eso_tools_auth_mount }} kubernetes >/dev/null 2>&1 || true
+      cat >/tmp/tools-kubernetes-ca.crt <<'CA'
+      {{ eso_tools_ca_pem }}
+      CA
+      vault write auth/{{ eso_tools_auth_mount }}/config \
+        kubernetes_host='{{ eso_tools_api_server }}' \
+        kubernetes_ca_cert=@/tmp/tools-kubernetes-ca.crt \
+        token_reviewer_jwt='{{ eso_tools_reviewer_jwt }}' >/dev/null
+      vault write auth/{{ eso_tools_auth_mount }}/role/{{ eso_tools_role_name }} \
+        bound_service_account_names=external-secrets \
+        bound_service_account_namespaces={{ eso_namespace }} \
+        policies={{ eso_tools_policy_name }} ttl=1h >/dev/null
+
+      vault auth enable -path={{ eso_apps_auth_mount }} kubernetes >/dev/null 2>&1 || true
+      cat >/tmp/apps-kubernetes-ca.crt <<'CA'
+      {{ eso_apps_ca_pem }}
+      CA
+      vault write auth/{{ eso_apps_auth_mount }}/config \
+        kubernetes_host='{{ eso_apps_api_server }}' \
+        kubernetes_ca_cert=@/tmp/apps-kubernetes-ca.crt \
+        token_reviewer_jwt='{{ eso_apps_reviewer_jwt }}' >/dev/null
+      vault write auth/{{ eso_apps_auth_mount }}/role/{{ eso_apps_role_name }} \
+        bound_service_account_names=external-secrets \
+        bound_service_account_namespaces={{ eso_namespace }} \
+        policies={{ eso_apps_policy_name }} ttl=1h >/dev/null
+
+      vault kv put secret/apps/demo message='Lot 9 Vault-backed demo' >/dev/null
+      vault token revoke -self >/dev/null
+      rm -f /tmp/tools-kubernetes-ca.crt /tmp/apps-kubernetes-ca.crt
+  register: eso_vault_configuration
+  no_log: true
+
+- name: Require successful ESO Vault configuration
+  ansible.builtin.assert:
+    that:
+      - eso_vault_configuration.rc == 0
+
+- name: Create Vault CA Secret and ClusterSecretStores
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ item.kubeconfig }}"
+      - apply
+      - -f
+      - "-"
+    stdin: "{{ lookup('template', role_path + '/templates/' + item.template) }}"
+  loop:
+    - name: apps-ca
+      kubeconfig: "{{ eso_apps_kubeconfig }}"
+      template: vault-apps-ca-secret.yaml.j2
+    - name: tools-store
+      kubeconfig: "{{ eso_tools_kubeconfig }}"
+      template: vault-tools-store.yaml.j2
+    - name: apps-store
+      kubeconfig: "{{ eso_apps_kubeconfig }}"
+      template: vault-apps-store.yaml.j2
+  loop_control:
+    label: "{{ item.name }}"

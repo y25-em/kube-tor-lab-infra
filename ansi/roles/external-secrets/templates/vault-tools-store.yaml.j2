@@ -1,0 +1,17 @@
+apiVersion: external-secrets.io/v1
+kind: ClusterSecretStore
+metadata:
+  name: vault-tools
+spec:
+  provider:
+    vault:
+      server: {{ eso_tools_vault_server }}
+      path: secret
+      version: v2
+      auth:
+        kubernetes:
+          mountPath: {{ eso_tools_auth_mount }}
+          role: {{ eso_tools_role_name }}
+          serviceAccountRef:
+            name: external-secrets
+            namespace: {{ eso_namespace }}

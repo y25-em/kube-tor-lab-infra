@@ -1,4 +1,46 @@
-applications: {{ argocd_applications | to_json }}
-projects: {{ argocd_projects | to_json }}
-applicationsets: {{ argocd_applicationsets | to_json }}
-itemTemplates: {{ argocd_applications_item_templates | to_json }}
+applications:
+  apps-root:
+    namespace: {{ argocd_namespace }}
+    project: default
+    source:
+      repoURL: {{ argocd_gitops_repo_url }}
+      targetRevision: {{ argocd_gitops_target_revision }}
+      path: applications
+    destination:
+      server: https://kubernetes.default.svc
+      namespace: {{ argocd_namespace }}
+    syncPolicy:
+      automated:
+        prune: true
+        selfHeal: true
+      syncOptions:
+        - CreateNamespace=true
+projects:
+  apps:
+    namespace: {{ argocd_namespace }}
+    description: Applications deployed to the apps cluster
+    sourceRepos:
+      - {{ argocd_apps_repo_url }}
+    destinations:
+      - server: {{ argocd_apps_cluster_server }}
+        namespace: demo
+    clusterResourceWhitelist:
+      - group: ""
+        kind: Namespace
+    namespaceResourceWhitelist:
+      - group: ""
+        kind: Service
+      - group: ""
+        kind: Secret
+      - group: apps
+        kind: Deployment
+      - group: apps
+        kind: StatefulSet
+      - group: networking.k8s.io
+        kind: Ingress
+      - group: external-secrets.io
+        kind: ExternalSecret
+      - group: cert-manager.io
+        kind: Certificate
+applicationsets: {}
+itemTemplates: []

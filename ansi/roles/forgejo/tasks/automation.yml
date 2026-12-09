@@ -38,7 +38,10 @@
     body:
       name: kubetor-terraform
       scopes:
+        - write:admin
         - write:repository
+        - write:organization
+        - read:organization
         - read:user
     status_code: 201
   register: forgejo_new_pat

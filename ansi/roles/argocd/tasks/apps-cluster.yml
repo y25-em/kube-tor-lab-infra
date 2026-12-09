@@ -1,0 +1,58 @@
+---
+- name: Create the apps cluster Argo CD registration identity
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ argocd_apps_kubeconfig }}"
+      - apply
+      - -f
+      - "-"
+    stdin: |
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: argocd-manager
+        namespace: kube-system
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata:
+        name: argocd-manager-cluster-admin
+      roleRef:
+        apiGroup: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: cluster-admin
+      subjects:
+        - kind: ServiceAccount
+          name: argocd-manager
+          namespace: kube-system
+      ---
+- name: Decode apps cluster registration values
+  ansible.builtin.set_fact:
+    argocd_apps_cluster_ca: "{{ (lookup('file', argocd_apps_kubeconfig) | from_yaml).clusters[0].cluster['certificate-authority-data'] }}"
+    argocd_apps_cluster_bearer_token: "{{ lookup('pipe', 'kubectl --kubeconfig=' + argocd_apps_kubeconfig + ' -n kube-system create token argocd-manager --duration=87600h') }}"
+  no_log: true
+
+- name: Register the apps cluster in Argo CD
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ argocd_tools_kubeconfig }}"
+      - apply
+      - -f
+      - "-"
+    stdin: |
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: apps-cluster
+        namespace: {{ argocd_namespace }}
+        labels:
+          argocd.argoproj.io/secret-type: cluster
+      type: Opaque
+      stringData:
+        name: {{ argocd_apps_cluster_name }}
+        server: {{ argocd_apps_cluster_server }}
+        config: >-
+          {"tlsClientConfig":{"insecure":false,"caData":"{{ argocd_apps_cluster_ca }}"},"bearerToken":"{{ argocd_apps_cluster_bearer_token }}"}
+  no_log: true

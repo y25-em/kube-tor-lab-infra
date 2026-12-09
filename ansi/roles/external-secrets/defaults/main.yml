@@ -1,0 +1,29 @@
+---
+eso_namespace: external-secrets
+eso_chart_repo_url: https://charts.external-secrets.io
+eso_chart_ref: external-secrets/external-secrets
+eso_chart_version: "2.15.0"
+
+eso_tools_kubeconfig: "{{ lookup('env', 'TOOLS_KUBECONFIG') | default(lookup('env', 'HOME') ~ '/.kube/kubetor-lab/tools.yaml', true) }}"
+eso_apps_kubeconfig: "{{ lookup('env', 'APPS_KUBECONFIG') | default(lookup('env', 'HOME') ~ '/.kube/kubetor-lab/apps.yaml', true) }}"
+
+eso_tools_api_server: https://192.168.139.241:6443
+eso_apps_api_server: https://192.168.139.243:6443
+eso_tools_vault_server: http://vault-active.vault.svc:8200
+eso_apps_vault_server: https://vault.tools.home.arpa
+
+eso_tools_auth_mount: kubernetes-tools
+eso_apps_auth_mount: kubernetes-apps
+eso_tools_role_name: external-secrets-tools
+eso_apps_role_name: external-secrets-apps
+eso_tools_policy_name: kubetor-eso-tools
+eso_apps_policy_name: kubetor-eso-apps
+
+eso_tools_cluster_store: vault-tools
+eso_apps_cluster_store: vault-apps
+
+eso_vault_namespace: vault
+eso_vault_pod: vault-0
+eso_vault_bootstrap_file: "{{ lookup('env', 'HOME') }}/.config/kubetor-lab/vault-bootstrap.yml.vault"
+eso_vault_bootstrap_passphrase_file: "{{ lookup('env', 'HOME') }}/.ssh/kubetor-lab-vault-bootstrap.pass"
+eso_vault_root_ca_file: "{{ lookup('env', 'HOME') }}/.config/kubetor-lab/pki/root.crt"

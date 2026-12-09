@@ -1,6 +1,5 @@
 argocd_namespace: argocd
-argocd_hostname: argocd.home.arpa
-argocd_kubeconfig: "{{ lookup('env', 'KUBECONFIG') }}"
+argocd_hostname: argocd.tools.home.arpa
 
 argocd_chart_repo_name: argo
 argocd_chart_repo_url: https://argoproj.github.io/argo-helm
@@ -11,7 +10,16 @@ argocd_apps_chart_ref: argo/argocd-apps
 argocd_apps_chart_version: "2.0.10"
 argocd_apps_enabled: true
 
-argocd_applications: {}
-argocd_projects: {}
-argocd_applicationsets: {}
-argocd_applications_item_templates: []
+argocd_tools_kubeconfig: "{{ lookup('env', 'TOOLS_KUBECONFIG') | default(lookup('env', 'HOME') ~ '/.kube/kubetor-lab/tools.yaml', true) }}"
+argocd_apps_kubeconfig: "{{ lookup('env', 'APPS_KUBECONFIG') | default(lookup('env', 'HOME') ~ '/.kube/kubetor-lab/apps.yaml', true) }}"
+argocd_apps_cluster_name: apps
+argocd_apps_cluster_server: https://192.168.139.243:6443
+
+argocd_forgejo_admin_secret_name: forgejo-admin
+argocd_forgejo_admin_username: terraform
+argocd_forgejo_namespace: forgejo
+argocd_forgejo_readonly_secret_name: argocd-forgejo-readonly
+argocd_forgejo_readonly_token_name: argocd-readonly-lot9
+argocd_gitops_repo_url: https://forgejo.tools.home.arpa/terraform/gitops.git
+argocd_apps_repo_url: https://forgejo.tools.home.arpa/terraform/apps.git
+argocd_gitops_target_revision: main

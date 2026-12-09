@@ -1,0 +1,105 @@
+---
+- name: Read the Forgejo admin Secret
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ argocd_tools_kubeconfig }}"
+    api_version: v1
+    kind: Secret
+    namespace: "{{ argocd_forgejo_namespace }}"
+    name: "{{ argocd_forgejo_admin_secret_name }}"
+  register: argocd_forgejo_admin
+  no_log: true
+
+- name: Require the Forgejo admin Secret
+  ansible.builtin.assert:
+    that:
+      - argocd_forgejo_admin.resources | length == 1
+    fail_msg: The Forgejo admin Secret is missing.
+
+- name: Read the Forgejo admin password
+  ansible.builtin.set_fact:
+    argocd_forgejo_admin_password: "{{ argocd_forgejo_admin.resources[0].data.password | b64decode }}"
+  no_log: true
+
+- name: Check for an existing read-only Forgejo repository credential
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ argocd_tools_kubeconfig }}"
+    api_version: v1
+    kind: Secret
+    namespace: "{{ argocd_namespace }}"
+    name: argocd-repo-gitops
+  register: argocd_forgejo_readonly_secret
+  no_log: true
+
+- name: Reuse the existing read-only Forgejo PAT
+  ansible.builtin.set_fact:
+    argocd_forgejo_readonly_pat: "{{ argocd_forgejo_readonly_secret.resources[0].data.password | b64decode }}"
+  when: argocd_forgejo_readonly_secret.resources | length > 0
+  no_log: true
+
+- name: Create an Argo CD read-only Forgejo PAT once
+  ansible.builtin.uri:
+    url: "https://forgejo.tools.home.arpa/api/v1/users/{{ argocd_forgejo_admin_username }}/tokens"
+    method: POST
+    ca_path: "{{ lookup('env', 'HOME') }}/.config/kubetor-lab/pki/root.crt"
+    validate_certs: true
+    user: "{{ argocd_forgejo_admin_username }}"
+    password: "{{ argocd_forgejo_admin_password }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      name: "{{ argocd_forgejo_readonly_token_name }}"
+      scopes:
+        - read:repository
+        - read:user
+    status_code: 201
+  register: argocd_forgejo_readonly_created
+  when: argocd_forgejo_readonly_secret.resources | length == 0
+  no_log: true
+
+- name: Store the read-only Forgejo PAT fact
+  ansible.builtin.set_fact:
+    argocd_forgejo_readonly_pat: "{{ argocd_forgejo_readonly_created.json.sha1 }}"
+  when: argocd_forgejo_readonly_secret.resources | length == 0
+  no_log: true
+
+- name: Store Forgejo repository credentials
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ argocd_tools_kubeconfig }}"
+      - apply
+      - -f
+      - "-"
+    stdin: |
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: {{ item.secret }}
+        namespace: {{ argocd_namespace }}
+        labels:
+          argocd.argoproj.io/secret-type: repository
+      type: Opaque
+      stringData:
+        type: git
+        url: {{ item.url }}
+        username: {{ argocd_forgejo_admin_username }}
+        password: {{ argocd_forgejo_readonly_pat }}
+  loop:
+    - secret: argocd-repo-gitops
+      url: "{{ argocd_gitops_repo_url }}"
+    - secret: argocd-repo-apps
+      url: "{{ argocd_apps_repo_url }}"
+  loop_control:
+    label: "{{ item.secret }}"
+  no_log: true
+
+- name: Trust the private Forgejo CA in Argo CD
+  ansible.builtin.shell:
+    cmd: >-
+      kubectl --kubeconfig={{ argocd_tools_kubeconfig }}
+      create configmap argocd-tls-certs-cm
+      --namespace={{ argocd_namespace }}
+      --from-file=forgejo.tools.home.arpa={{ lookup('env', 'HOME') }}/.config/kubetor-lab/pki/root.crt
+      --dry-run=client -o yaml |
+      kubectl --kubeconfig={{ argocd_tools_kubeconfig }} apply -f -
+  changed_when: false
