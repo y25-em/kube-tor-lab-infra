@@ -10,28 +10,53 @@
     name: "{{ nfs_chart_repository_name }}"
     repo_url: "{{ nfs_chart_repository_url }}"
 
-- name: Install the NFS CSI driver and StorageClass
-  kubernetes.core.helm:
-    name: csi-driver-nfs
-    chart_ref: "{{ nfs_chart_ref }}"
-    chart_version: "{{ nfs_chart_version }}"
-    release_namespace: "{{ nfs_namespace }}"
-    create_namespace: true
-    values: "{{ lookup('template', role_path + '/templates/values.yaml.j2') | from_yaml }}"
-    wait: true
-    timeout: 10m
-  environment:
-    KUBECONFIG: "{{ nfs_kubeconfig }}"
+- name: Create a temporary NFS CSI values file
+  ansible.builtin.tempfile:
+    state: file
+    suffix: "-csi-driver-nfs.yaml"
+  register: nfs_csi_values
+
+- name: Install or upgrade the NFS CSI driver and StorageClass
+  block:
+    - name: Write the NFS CSI values file
+      ansible.builtin.copy:
+        content: "{{ lookup('template', role_path + '/templates/values.yaml.j2') }}"
+        dest: "{{ nfs_csi_values.path }}"
+        mode: "0600"
+
+    - name: Run the NFS CSI Helm upgrade
+      ansible.builtin.command:
+        argv:
+          - helm
+          - "--kubeconfig={{ nfs_kubeconfig }}"
+          - upgrade
+          - --install
+          - csi-driver-nfs
+          - "{{ nfs_chart_ref }}"
+          - --namespace
+          - "{{ nfs_namespace }}"
+          - --create-namespace
+          - --version
+          - "{{ nfs_chart_version }}"
+          - --values
+          - "{{ nfs_csi_values.path }}"
+          - --wait
+          - --timeout
+          - 10m
+  always:
+    - name: Remove the temporary NFS CSI values file
+      ansible.builtin.file:
+        path: "{{ nfs_csi_values.path }}"
+        state: absent
 
 - name: Mark local-path as non-default
-  kubernetes.core.k8s:
-    state: patched
-    definition:
-      apiVersion: storage.k8s.io/v1
-      kind: StorageClass
-      metadata:
-        name: local-path
-        annotations:
-          storageclass.kubernetes.io/is-default-class: "false"
-  environment:
-    KUBECONFIG: "{{ nfs_kubeconfig }}"
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ nfs_kubeconfig }}"
+      - patch
+      - storageclass
+      - local-path
+      - --type=merge
+      - -p
+      - '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"false"}}}'
