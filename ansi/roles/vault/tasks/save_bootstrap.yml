@@ -1,0 +1,72 @@
+---
+- name: Create a temporary JSON bootstrap file
+  ansible.builtin.tempfile:
+    state: file
+    suffix: "-vault-bootstrap.json"
+  delegate_to: localhost
+  become: false
+  register: vault_bootstrap_plaintext
+  no_log: true
+
+- name: Create a temporary encrypted bootstrap file
+  ansible.builtin.tempfile:
+    state: file
+    suffix: "-vault-bootstrap.yml.vault"
+  delegate_to: localhost
+  become: false
+  register: vault_bootstrap_encrypted
+  no_log: true
+
+- name: Save the updated Vault bootstrap material safely
+  block:
+    - name: Write the plaintext bootstrap material temporarily
+      ansible.builtin.copy:
+        content: "{{ vault_bootstrap_material | to_nice_json }}"
+        dest: "{{ vault_bootstrap_plaintext.path }}"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Encrypt the updated Vault bootstrap material
+      ansible.builtin.command:
+        argv:
+          - ansible-vault
+          - encrypt
+          - --vault-password-file
+          - "{{ vault_bootstrap_passphrase_file }}"
+          - --output
+          - "{{ vault_bootstrap_encrypted.path }}"
+          - "{{ vault_bootstrap_plaintext.path }}"
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Restrict the encrypted Vault bootstrap file
+      ansible.builtin.file:
+        path: "{{ vault_bootstrap_encrypted.path }}"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Atomically replace the Vault bootstrap file
+      ansible.builtin.command:
+        argv:
+          - mv
+          - "{{ vault_bootstrap_encrypted.path }}"
+          - "{{ vault_bootstrap_file }}"
+      delegate_to: localhost
+      become: false
+  always:
+    - name: Remove the plaintext Vault bootstrap temp file
+      ansible.builtin.file:
+        path: "{{ vault_bootstrap_plaintext.path }}"
+        state: absent
+      no_log: true
+
+    - name: Remove the encrypted Vault bootstrap temp file
+      ansible.builtin.file:
+        path: "{{ vault_bootstrap_encrypted.path }}"
+        state: absent
+      no_log: true

@@ -14,6 +14,17 @@ server:
     enabled: true
     port: 8200
 
+  affinity: |
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - vault
+          topologyKey: kubernetes.io/hostname
+
   dataStorage:
     enabled: true
     size: {{ vault_data_size }}
@@ -72,7 +83,10 @@ server:
     hosts:
       - host: {{ vault_hostname }}
         paths: []
-    tls: []
+    tls:
+      - secretName: vault-server-tls
+        hosts:
+          - {{ vault_hostname }}
 
 ui:
   enabled: true

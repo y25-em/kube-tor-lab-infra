@@ -1,0 +1,97 @@
+---
+- name: Check if the bootstrap file already exists
+  ansible.builtin.stat:
+    path: "{{ vault_bootstrap_file }}"
+  register: vault_bootstrap_existing
+
+- name: Check if the bootstrap passphrase exists
+  ansible.builtin.stat:
+    path: "{{ vault_bootstrap_passphrase_file }}"
+  register: vault_bootstrap_passphrase
+
+- name: Refuse initialization when bootstrap material exists
+  ansible.builtin.assert:
+    that:
+      - not vault_bootstrap_existing.stat.exists
+    fail_msg: Vault is uninitialized but an encrypted bootstrap file already exists; refusing to overwrite it.
+
+- name: Require an encrypted bootstrap file for initialization
+  ansible.builtin.assert:
+    that:
+      - vault_bootstrap_passphrase.stat.exists
+    fail_msg: Create the separate Vault bootstrap passphrase file before initialization.
+
+- name: Initialize Vault on vault-0
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - exec
+      - "-n"
+      - "{{ vault_namespace }}"
+      - vault-0
+      - "--"
+      - vault
+      - operator
+      - init
+      - "-key-shares={{ vault_bootstrap_key_shares }}"
+      - "-key-threshold={{ vault_bootstrap_key_threshold }}"
+      - -format=json
+  register: vault_init_result
+  no_log: true
+
+- name: Create a temporary Vault bootstrap JSON file
+  ansible.builtin.tempfile:
+    state: file
+    suffix: "-vault-bootstrap.json"
+  delegate_to: localhost
+  become: false
+  register: vault_bootstrap_plaintext
+  no_log: true
+
+- name: Write Vault recovery material temporarily
+  ansible.builtin.copy:
+    content: "{{ vault_init_result.stdout }}"
+    dest: "{{ vault_bootstrap_plaintext.path }}"
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  no_log: true
+
+- name: Encrypt and atomically install Vault recovery material
+  ansible.builtin.command:
+    argv:
+      - ansible-vault
+      - encrypt
+      - --vault-password-file
+      - "{{ vault_bootstrap_passphrase_file }}"
+      - --output
+      - "{{ vault_bootstrap_file }}"
+      - "{{ vault_bootstrap_plaintext.path }}"
+  delegate_to: localhost
+  become: false
+  environment:
+    ANSIBLE_NOCOLOR: "1"
+  no_log: true
+
+- name: Restrict the encrypted Vault bootstrap file
+  ansible.builtin.file:
+    path: "{{ vault_bootstrap_file }}"
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  no_log: true
+
+- name: Remove the temporary plaintext bootstrap file
+  ansible.builtin.file:
+    path: "{{ vault_bootstrap_plaintext.path }}"
+    state: absent
+  delegate_to: localhost
+  become: false
+  no_log: true
+
+- name: Mark Vault initialized
+  ansible.builtin.set_fact:
+    vault_initialized: true
+    vault_sealed: true
+  no_log: true

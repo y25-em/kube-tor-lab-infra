@@ -1,0 +1,124 @@
+---
+- name: Read Vault bootstrap material
+  ansible.builtin.include_tasks: read_bootstrap.yml
+
+- name: Select the initial Vault token
+  ansible.builtin.set_fact:
+    vault_configuration_token: "{{ vault_bootstrap_material.automation_token | default(vault_bootstrap_material.root_token) }}"
+    vault_create_automation_identity: "{{ vault_bootstrap_material.automation_token is not defined }}"
+  no_log: true
+
+- name: Create the limited automation identity
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - exec
+      - -i
+      - "-n"
+      - "{{ vault_namespace }}"
+      - vault-0
+      - "--"
+      - sh
+      - -s
+    stdin: |
+      set -e
+      export VAULT_ADDR=http://127.0.0.1:8200
+      export VAULT_TOKEN='{{ vault_bootstrap_material.root_token }}'
+      vault token revoke >/dev/null
+      vault audit enable file file_path=/vault/audit/vault-audit.log >/dev/null 2>&1 || true
+      vault secrets enable -path=secret kv-v2 >/dev/null 2>&1 || true
+      cat >/tmp/kubetor-automation-policy.hcl <<'POLICY'
+      path "secret/data/terraform/*" {
+        capabilities = ["create", "read", "update", "delete", "list"]
+      }
+      path "secret/data/mirrors/*" {
+        capabilities = ["create", "read", "update", "delete", "list"]
+      }
+      path "secret/data/gitops/*" {
+        capabilities = ["create", "read", "update", "delete", "list"]
+      }
+      path "secret/data/apps/*" {
+        capabilities = ["create", "read", "update", "delete", "list"]
+      }
+      POLICY
+      vault policy write kubetor-automation /tmp/kubetor-automation-policy.hcl >/dev/null
+      rm -f /tmp/kubetor-automation-policy.hcl
+      vault token create -policy=kubetor-automation -orphan -format=json
+  register: vault_automation_identity
+  when: vault_create_automation_identity
+  no_log: true
+
+- name: Parse and store the automation token
+  ansible.builtin.set_fact:
+    vault_bootstrap_material: "{{ vault_bootstrap_material | combine({'automation_token': (vault_automation_identity.stdout | from_json).auth.client_token, 'root_revoked': false}) }}"
+  no_log: true
+  when: vault_create_automation_identity
+
+- name: Encrypt the limited automation identity
+  ansible.builtin.include_tasks: save_bootstrap.yml
+  when: vault_create_automation_identity
+
+- name: Validate the limited automation identity
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - exec
+      - -i
+      - "-n"
+      - "{{ vault_namespace }}"
+      - vault-0
+      - "--"
+      - sh
+      - -s
+    stdin: |
+      set -e
+      export VAULT_ADDR=http://127.0.0.1:8200
+      export VAULT_TOKEN='{{ vault_bootstrap_material.automation_token }}'
+      vault token lookup >/dev/null
+      vault kv put secret/terraform/bootstrap value=ready >/dev/null
+      vault kv get -format=json secret/terraform/bootstrap
+  register: vault_automation_validation
+  no_log: true
+
+- name: Require successful automation identity validation
+  ansible.builtin.assert:
+    that:
+      - vault_automation_validation.rc == 0
+    fail_msg: The limited Vault automation identity could not access its KV path.
+
+- name: Revoke the initial root token
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - exec
+      - -i
+      - "-n"
+      - "{{ vault_namespace }}"
+      - vault-0
+      - "--"
+      - sh
+      - -s
+    stdin: |
+      set -e
+      export VAULT_ADDR=http://127.0.0.1:8200
+      export VAULT_TOKEN='{{ vault_bootstrap_material.root_token }}'
+  when:
+    - vault_bootstrap_material.root_token is defined
+    - not (vault_bootstrap_material.root_revoked | default(false) | bool)
+  no_log: true
+
+- name: Remove the revoked root token material
+  ansible.builtin.set_fact:
+    vault_bootstrap_material: "{{ vault_bootstrap_material | dict2items | rejectattr('key', 'equalto', 'root_token') | list | items2dict | combine({'root_revoked': true}) }}"
+  no_log: true
+  when:
+    - vault_bootstrap_material.root_token is defined
+    - not (vault_bootstrap_material.root_revoked | default(false) | bool)
+
+- name: Encrypt the root-revoked Vault bootstrap material
+  ansible.builtin.include_tasks: save_bootstrap.yml
+  when:
+    - vault_bootstrap_material.root_revoked | default(false) | bool

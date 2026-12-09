@@ -1,0 +1,46 @@
+---
+- name: Query Vault status on vault-0
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - exec
+      - "-n"
+      - "{{ vault_namespace }}"
+      - vault-0
+      - "--"
+      - vault
+      - status
+      - -format=json
+  register: vault_status
+  changed_when: false
+  failed_when: false
+
+- name: Parse Vault status
+  ansible.builtin.set_fact:
+    vault_status_json: "{{ (vault_status.stdout | default('{}', true)) | from_json }}"
+  no_log: true
+
+- name: Distinguish initialized and sealed state
+  ansible.builtin.set_fact:
+    vault_initialized: "{{ vault_status_json.initialized | default(false) | bool }}"
+    vault_sealed: "{{ vault_status_json.sealed | default(true) | bool }}"
+  no_log: true
+
+- name: Check the Vault bootstrap passphrase
+  ansible.builtin.stat:
+    path: "{{ vault_bootstrap_passphrase_file }}"
+  register: vault_bootstrap_passphrase
+
+- name: Check the encrypted Vault bootstrap file
+  ansible.builtin.stat:
+    path: "{{ vault_bootstrap_file }}"
+  register: vault_bootstrap_existing
+
+- name: Require Vault bootstrap material after initialization
+  ansible.builtin.assert:
+    that:
+      - vault_bootstrap_passphrase.stat.exists
+      - vault_bootstrap_existing.stat.exists
+    fail_msg: Vault is initialized but the encrypted bootstrap file or passphrase is missing; refusing to reinitialize.
+  when: vault_initialized

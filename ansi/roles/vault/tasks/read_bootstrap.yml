@@ -1,0 +1,63 @@
+---
+- name: Check Vault bootstrap files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ vault_bootstrap_file }}"
+    - "{{ vault_bootstrap_passphrase_file }}"
+  register: vault_bootstrap_files
+  no_log: true
+
+- name: Require encrypted Vault bootstrap material and passphrase
+  ansible.builtin.assert:
+    that:
+      - vault_bootstrap_files.results[0].stat.exists
+      - vault_bootstrap_files.results[1].stat.exists
+    fail_msg: The Vault bootstrap file or its passphrase is missing.
+
+- name: Create a temporary decrypted Vault bootstrap file
+  ansible.builtin.tempfile:
+    state: file
+    suffix: "-vault-bootstrap.json"
+  delegate_to: localhost
+  become: false
+  register: vault_bootstrap_decrypted
+  no_log: true
+
+- name: Read the Vault bootstrap material safely
+  block:
+    - name: Decrypt the Vault bootstrap file
+      ansible.builtin.command:
+        argv:
+          - ansible-vault
+          - decrypt
+          - --vault-password-file
+          - "{{ vault_bootstrap_passphrase_file }}"
+          - --output
+          - "{{ vault_bootstrap_decrypted.path }}"
+          - "{{ vault_bootstrap_file }}"
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Restrict the temporary plaintext bootstrap file
+      ansible.builtin.file:
+        path: "{{ vault_bootstrap_decrypted.path }}"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Load the Vault bootstrap material
+      ansible.builtin.include_vars:
+        file: "{{ vault_bootstrap_decrypted.path }}"
+        name: vault_bootstrap_material
+      no_log: true
+  always:
+    - name: Remove the temporary plaintext Vault bootstrap file
+      ansible.builtin.file:
+        path: "{{ vault_bootstrap_decrypted.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      no_log: true

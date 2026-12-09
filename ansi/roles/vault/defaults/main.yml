@@ -4,9 +4,14 @@ vault_chart_repo_name: hashicorp
 vault_chart_repo_url: https://helm.releases.hashicorp.com
 vault_chart_ref: hashicorp/vault
 vault_chart_version: "0.35.0"
-vault_kubeconfig: "{{ lookup('env', 'KUBECONFIG') }}"
-vault_hostname: vault.home.arpa
-vault_storage_class: nfs
-vault_data_size: 10Gi
-vault_audit_size: 10Gi
+vault_kubeconfig: "{{ lookup('env', 'TOOLS_KUBECONFIG') | default(lookup('env', 'HOME') ~ '/.kube/kubetor-lab/tools.yaml', true) }}"
+vault_hostname: vault.tools.home.arpa
+vault_storage_class: local-path
+vault_data_size: 8Gi
+vault_audit_size: 2Gi
 vault_replica_count: 3
+vault_bootstrap_file: "{{ lookup('env', 'HOME') }}/.config/kubetor-lab/vault-bootstrap.yml.vault"
+vault_bootstrap_passphrase_file: "{{ lookup('env', 'HOME') }}/.ssh/kubetor-lab-vault-bootstrap.pass"
+vault_bootstrap_key_shares: 5
+vault_bootstrap_key_threshold: 3
+vault_tools_intermediate_cert_file: "{{ lookup('env', 'HOME') }}/.config/kubetor-lab/pki/tools-intermediate.crt"

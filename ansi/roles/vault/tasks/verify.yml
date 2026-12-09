@@ -1,0 +1,23 @@
+---
+- name: Verify Vault status
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - exec
+      - "-n"
+      - "{{ vault_namespace }}"
+      - vault-0
+      - "--"
+      - vault
+      - status
+      - -format=json
+  register: vault_verify_status
+  no_log: true
+
+- name: Require initialized and unsealed Vault
+  ansible.builtin.assert:
+    that:
+      - (vault_verify_status.stdout | from_json).initialized
+      - not (vault_verify_status.stdout | from_json).sealed
+    fail_msg: Vault is not initialized and unsealed after bootstrap.

@@ -1,0 +1,94 @@
+---
+- name: Read Vault bootstrap material
+  ansible.builtin.include_tasks: read_bootstrap.yml
+
+- name: Select the threshold unseal keys
+  ansible.builtin.set_fact:
+    vault_unseal_keys: "{{ vault_bootstrap_material.unseal_keys_b64[:vault_bootstrap_key_threshold] }}"
+  no_log: true
+
+- name: Reset Vault member operation lists
+  ansible.builtin.set_fact:
+    vault_sealed_pods: []
+    vault_unseal_operations: []
+  no_log: true
+
+- name: Query every Vault member status
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - exec
+      - "-n"
+      - "{{ vault_namespace }}"
+      - "{{ item.pod }}"
+      - "--"
+      - vault
+      - status
+      - -format=json
+  loop:
+    - pod: vault-0
+    - pod: vault-1
+    - pod: vault-2
+  register: vault_member_statuses
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Build the sealed Vault pod list
+  ansible.builtin.set_fact:
+    vault_sealed_pods: "{{ vault_sealed_pods | default([]) + [item.item.pod] }}"
+  loop: "{{ vault_member_statuses.results }}"
+  when:
+    - item.stdout is defined
+    - (item.stdout | from_json).sealed | default(true) | bool
+  no_log: true
+
+- name: Read sealed Vault pod IP addresses
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - get
+      - pod
+      - "{{ item }}"
+      - "-n"
+      - "{{ vault_namespace }}"
+      - "-o"
+      - "jsonpath={.status.podIP}"
+  loop: "{{ vault_sealed_pods | default([]) }}"
+  register: vault_pod_ips
+  changed_when: false
+  no_log: true
+
+- name: Build the sealed Vault pod IP map
+  ansible.builtin.set_fact:
+    vault_pod_ip_map: "{{ vault_pod_ip_map | default({}) | combine({item.item: item.stdout}) }}"
+  loop: "{{ vault_pod_ips.results | default([]) }}"
+  no_log: true
+
+- name: Build the Vault unseal operations
+  ansible.builtin.set_fact:
+    vault_unseal_operations: "{{ vault_unseal_operations | default([]) + [{'pod': item.0, 'pod_ip': vault_pod_ip_map[item.0], 'key': item.1}] }}"
+  loop: "{{ (vault_sealed_pods | default([])) | product(vault_unseal_keys) | list }}"
+  no_log: true
+
+- name: Unseal sealed Vault members through the local API
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --fail
+      - --silent
+      - --show-error
+      - --request
+      - PUT
+      - --header
+      - "Content-Type: application/json"
+      - --data-binary
+      - "@-"
+      - "http://{{ item.pod_ip }}:8200/v1/sys/unseal"
+    stdin: "{{ {'key': item.key} | to_json }}"
+    stdin_add_newline: true
+  loop: "{{ vault_unseal_operations | default([]) }}"
+  no_log: true
+

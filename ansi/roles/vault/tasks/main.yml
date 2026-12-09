@@ -1,37 +1,20 @@
-- name: Require an explicit kubeconfig for Vault
-  ansible.builtin.assert:
-    that:
-      - vault_kubeconfig | length > 0
-    fail_msg: Define KUBECONFIG to point to the cluster's kubeconfig before running this playbook.
+---
+- name: Install Vault
+  ansible.builtin.include_tasks: install.yml
 
-- name: Add the HashiCorp Helm repo
-  kubernetes.core.helm_repository:
-    name: "{{ vault_chart_repo_name }}"
-    repo_url: "{{ vault_chart_repo_url }}"
+- name: Inspect Vault bootstrap state
+  ansible.builtin.include_tasks: inspect.yml
 
-- name: Install Vault with the chart
-  kubernetes.core.helm:
-    name: "{{ vault_release_name }}"
-    chart_ref: "{{ vault_chart_ref }}"
-    chart_version: "{{ vault_chart_version }}"
-    release_namespace: "{{ vault_namespace }}"
-    create_namespace: true
-    values: "{{ lookup('template', role_path + '/templates/values.yaml.j2') | from_yaml }}"
-    wait: false
-  environment:
-    KUBECONFIG: "{{ vault_kubeconfig }}"
+- name: Initialize Vault
+  ansible.builtin.include_tasks: initialize.yml
+  when: not vault_initialized
 
-- name: Wait for Vault pods to start
-  kubernetes.core.k8s_info:
-    kubeconfig: "{{ vault_kubeconfig }}"
-    api_version: v1
-    kind: Pod
-    namespace: "{{ vault_namespace }}"
-    label_selectors:
-      - app.kubernetes.io/name=vault
-  register: vault_pods
-  until:
-    - vault_pods.resources | length >= vault_replica_count
-    - vault_pods.resources | selectattr('status.phase', 'equalto', 'Running') | list | length >= vault_replica_count
-  retries: 60
-  delay: 5
+- name: Unseal Vault
+  ansible.builtin.include_tasks: unseal.yml
+
+- name: Configure Vault
+  ansible.builtin.include_tasks: configure.yml
+  when: vault_initialized
+
+- name: Verify Vault
+  ansible.builtin.include_tasks: verify.yml

@@ -1,0 +1,139 @@
+---
+- name: Require an explicit kubeconfig for Vault
+  ansible.builtin.assert:
+    that:
+      - vault_kubeconfig | length > 0
+    fail_msg: Define KUBECONFIG to point to the tools cluster before running Vault.
+
+- name: Create the Vault namespace
+  kubernetes.core.k8s:
+    kubeconfig: "{{ vault_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ vault_namespace }}"
+
+- name: Issue the Vault server TLS certificate
+  kubernetes.core.k8s:
+    kubeconfig: "{{ vault_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: cert-manager.io/v1
+      kind: Certificate
+      metadata:
+        name: vault-server-tls
+        namespace: "{{ vault_namespace }}"
+      spec:
+        secretName: vault-server-tls
+        duration: 2160h
+        renewBefore: 720h
+        issuerRef:
+          name: kubetor-tools-ca
+          kind: ClusterIssuer
+        dnsNames:
+          - vault.tools.home.arpa
+          - vault
+          - vault-active
+          - vault-0.vault-internal
+          - vault-1.vault-internal
+          - vault-2.vault-internal
+        ipAddresses:
+          - 127.0.0.1
+
+- name: Wait for the Vault server TLS Secret
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - get
+      - secret
+      - vault-server-tls
+      - "-n"
+      - "{{ vault_namespace }}"
+  register: vault_tls_secret
+  changed_when: false
+  failed_when: false
+  until: vault_tls_secret.rc == 0
+  retries: 60
+  delay: 5
+
+- name: Wait for the Vault server TLS Certificate
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - wait
+      - "--for=condition=Ready"
+      - "certificate/vault-server-tls"
+      - "-n"
+      - "{{ vault_namespace }}"
+      - "--timeout=180s"
+  register: vault_tls_certificate
+  changed_when: false
+
+- name: Add the HashiCorp Helm repo
+  kubernetes.core.helm_repository:
+    name: "{{ vault_chart_repo_name }}"
+    repo_url: "{{ vault_chart_repo_url }}"
+  environment:
+    KUBECONFIG: "{{ vault_kubeconfig }}"
+
+- name: Install Vault with the chart
+  kubernetes.core.helm:
+    name: "{{ vault_release_name }}"
+    chart_ref: "{{ vault_chart_ref }}"
+    chart_version: "{{ vault_chart_version }}"
+    release_namespace: "{{ vault_namespace }}"
+    create_namespace: true
+    values: "{{ lookup('template', role_path + '/templates/values.yaml.j2') | from_yaml }}"
+    wait: false
+  environment:
+    KUBECONFIG: "{{ vault_kubeconfig }}"
+
+- name: Test whether Vault listens over HTTP internally
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - exec
+      - "-n"
+      - "{{ vault_namespace }}"
+      - vault-0
+      - "--"
+      - wget
+      - "-qO-"
+      - "http://127.0.0.1:8200/v1/sys/seal-status"
+  register: vault_http_listener
+  changed_when: false
+  failed_when: false
+
+- name: Recreate Vault pods after switching to the HTTP listener
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - delete
+      - pod
+      - "-n"
+      - "{{ vault_namespace }}"
+      - "-l"
+      - app.kubernetes.io/name=vault
+      - "--wait=true"
+      - "--timeout=300s"
+  when: vault_http_listener.rc != 0
+
+- name: Wait for all Vault pods to exist
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ vault_kubeconfig }}"
+    api_version: v1
+    kind: Pod
+    namespace: "{{ vault_namespace }}"
+    label_selectors:
+      - app.kubernetes.io/name=vault
+  register: vault_pods
+  until:
+    - vault_pods.resources | length >= vault_replica_count
+  retries: 60
+  delay: 5
