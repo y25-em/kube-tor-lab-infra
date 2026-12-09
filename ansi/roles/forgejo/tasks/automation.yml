@@ -91,5 +91,5 @@
       set -e
       export VAULT_ADDR=http://127.0.0.1:8200
       export VAULT_TOKEN='{{ forgejo_vault_automation.stdout }}'
-      vault kv put secret/forgejo/automation token='{{ forgejo_automation_pat }}' username='{{ forgejo_admin_username }}'
+      vault kv put secret/terraform/forgejo token='{{ forgejo_automation_pat }}' username='{{ forgejo_admin_username }}'
   no_log: true

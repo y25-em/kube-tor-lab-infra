@@ -9,4 +9,4 @@ forgejo_admin_email: terraform@home.arpa
 forgejo_admin_password: ""
 forgejo_admin_secret_name: forgejo-admin
 forgejo_pat_secret_name: forgejo-automation
-forgejo_pat_vault_path: secret/data/forgejo/automation
+forgejo_pat_vault_path: secret/data/terraform/forgejo
