@@ -1,0 +1,38 @@
+---
+- name: Require an explicit kubeconfig for cert-manager
+  ansible.builtin.assert:
+    that:
+      - cert_manager_kubeconfig | length > 0
+    fail_msg: Define the target cluster kubeconfig before installing cert-manager.
+
+- name: Create the cert-manager namespace
+  kubernetes.core.k8s:
+    kubeconfig: "{{ cert_manager_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ cert_manager_namespace }}"
+
+- name: Install or upgrade cert-manager
+  kubernetes.core.helm:
+    name: "{{ cert_manager_release_name }}"
+    chart_ref: "{{ cert_manager_chart_ref }}"
+    chart_version: "{{ cert_manager_chart_version }}"
+    release_namespace: "{{ cert_manager_namespace }}"
+    create_namespace: false
+    wait: true
+    timeout: 10m
+    values:
+      crds:
+        enabled: true
+      global:
+        leaderElection:
+          namespace: "{{ cert_manager_namespace }}"
+  environment:
+    KUBECONFIG: "{{ cert_manager_kubeconfig }}"
+
+- name: Configure the private cluster CA
+  ansible.builtin.include_tasks: configure_private_ca.yml
+  when: cert_manager_cluster_name | length > 0

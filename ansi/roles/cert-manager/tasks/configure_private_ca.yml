@@ -1,0 +1,141 @@
+---
+- name: Require the external PKI files
+  ansible.builtin.assert:
+    that:
+      - cert_manager_domain | length > 0
+      - cert_manager_cluster_name | length > 0
+      - cert_manager_passphrase_file | length > 0
+      - cert_manager_root_cert_file | length > 0
+    fail_msg: Define the cluster name, domain, passphrase file and external root certificate.
+
+- name: Check the cluster intermediate private key
+  ansible.builtin.stat:
+    path: "{{ cert_manager_pki_dir }}/{{ cert_manager_cluster_name }}-intermediate.key.pem"
+  register: cert_manager_intermediate_key
+
+- name: Check the cluster intermediate certificate
+  ansible.builtin.stat:
+    path: "{{ cert_manager_pki_dir }}/{{ cert_manager_cluster_name }}-intermediate.crt"
+  register: cert_manager_intermediate_cert
+
+- name: Check the external root certificate
+  ansible.builtin.stat:
+    path: "{{ cert_manager_root_cert_file }}"
+  register: cert_manager_root_cert
+
+- name: Require existing external private CA files
+  ansible.builtin.assert:
+    that:
+      - cert_manager_passphrase_file is file
+      - cert_manager_intermediate_key.stat.exists
+      - cert_manager_intermediate_cert.stat.exists
+      - cert_manager_root_cert.stat.exists
+    fail_msg: Generate the external PKI before configuring cert-manager.
+
+- name: Create a temporary decrypted intermediate key
+  ansible.builtin.tempfile:
+    state: file
+    suffix: "-{{ cert_manager_cluster_name }}-intermediate.key"
+  register: cert_manager_decrypted_key
+
+- name: Reconcile the cluster private intermediate
+  block:
+    - name: Decrypt the cluster intermediate key
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - pkey
+          - -in
+          - "{{ cert_manager_pki_dir }}/{{ cert_manager_cluster_name }}-intermediate.key.pem"
+          - -passin
+          - "file:{{ cert_manager_passphrase_file }}"
+          - -out
+          - "{{ cert_manager_decrypted_key.path }}"
+      no_log: true
+
+    - name: Restrict the temporary decrypted key
+      ansible.builtin.file:
+        path: "{{ cert_manager_decrypted_key.path }}"
+        mode: "0600"
+      no_log: true
+
+    - name: Read the external intermediate and root certificates
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - "{{ cert_manager_pki_dir }}/{{ cert_manager_cluster_name }}-intermediate.crt"
+        - "{{ cert_manager_root_cert_file }}"
+      register: cert_manager_external_certs
+      no_log: true
+
+    - name: Read the decrypted intermediate private key
+      ansible.builtin.slurp:
+        src: "{{ cert_manager_decrypted_key.path }}"
+      register: cert_manager_decrypted_key_data
+      no_log: true
+
+    - name: Install the cluster intermediate Secret
+      kubernetes.core.k8s:
+        kubeconfig: "{{ cert_manager_kubeconfig }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ cert_manager_cluster_name }}-intermediate-tls"
+            namespace: "{{ cert_manager_namespace }}"
+          type: kubernetes.io/tls
+          data:
+            tls.crt: "{{ cert_manager_external_certs.results[0].content }}"
+            tls.key: "{{ cert_manager_decrypted_key_data.content }}"
+            ca.crt: "{{ cert_manager_external_certs.results[1].content }}"
+      no_log: true
+
+    - name: Install the cluster private CA Issuer
+      kubernetes.core.k8s:
+        kubeconfig: "{{ cert_manager_kubeconfig }}"
+        state: present
+        definition:
+          apiVersion: cert-manager.io/v1
+          kind: ClusterIssuer
+          metadata:
+            name: "kubetor-{{ cert_manager_cluster_name }}-ca"
+          spec:
+            ca:
+              secretName: "{{ cert_manager_cluster_name }}-intermediate-tls"
+
+    - name: Create the network validation namespace
+      kubernetes.core.k8s:
+        kubeconfig: "{{ cert_manager_kubeconfig }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: "{{ cert_manager_test_namespace }}"
+
+    - name: Issue the cluster wildcard Certificate
+      kubernetes.core.k8s:
+        kubeconfig: "{{ cert_manager_kubeconfig }}"
+        state: present
+        definition:
+          apiVersion: cert-manager.io/v1
+          kind: Certificate
+          metadata:
+            name: "{{ cert_manager_cluster_name }}-wildcard"
+            namespace: "{{ cert_manager_test_namespace }}"
+          spec:
+            secretName: "{{ cert_manager_cluster_name }}-wildcard-tls"
+            duration: 2160h
+            renewBefore: 720h
+            issuerRef:
+              name: "kubetor-{{ cert_manager_cluster_name }}-ca"
+              kind: ClusterIssuer
+            dnsNames:
+              - "*.{{ cert_manager_domain }}"
+  always:
+    - name: Remove the temporary decrypted key
+      ansible.builtin.file:
+        path: "{{ cert_manager_decrypted_key.path }}"
+        state: absent
+      no_log: true

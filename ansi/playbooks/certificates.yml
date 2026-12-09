@@ -1,0 +1,28 @@
+---
+- name: Install cert-manager in the tools cluster
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cert_manager_kubeconfig: "{{ lookup('env', 'TOOLS_KUBECONFIG') | default(lookup('env', 'HOME') ~ '/.kube/kubetor-lab/tools.yaml', true) }}"
+    cert_manager_cluster_name: tools
+    cert_manager_domain: tools.home.arpa
+    cert_manager_pki_dir: "{{ lookup('env', 'HOME') }}/.config/kubetor-lab/pki"
+    cert_manager_passphrase_file: "{{ cert_manager_pki_dir }}/passphrase"
+    cert_manager_root_cert_file: "{{ cert_manager_pki_dir }}/root.crt"
+  roles:
+    - cert-manager
+
+- name: Install cert-manager in the apps cluster
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cert_manager_kubeconfig: "{{ lookup('env', 'APPS_KUBECONFIG') | default(lookup('env', 'HOME') ~ '/.kube/kubetor-lab/apps.yaml', true) }}"
+    cert_manager_cluster_name: apps
+    cert_manager_domain: apps.home.arpa
+    cert_manager_pki_dir: "{{ lookup('env', 'HOME') }}/.config/kubetor-lab/pki"
+    cert_manager_passphrase_file: "{{ cert_manager_pki_dir }}/passphrase"
+    cert_manager_root_cert_file: "{{ cert_manager_pki_dir }}/root.crt"
+  roles:
+    - cert-manager

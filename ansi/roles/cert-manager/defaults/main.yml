@@ -1,0 +1,12 @@
+---
+cert_manager_namespace: cert-manager
+cert_manager_release_name: cert-manager
+cert_manager_chart_ref: oci://quay.io/jetstack/charts/cert-manager
+cert_manager_chart_version: "v1.21.2"
+cert_manager_kubeconfig: ""
+cert_manager_cluster_name: ""
+cert_manager_domain: ""
+cert_manager_pki_dir: "{{ lookup('env', 'HOME') }}/.config/kubetor-lab/pki"
+cert_manager_passphrase_file: "{{ cert_manager_pki_dir }}/passphrase"
+cert_manager_root_cert_file: "{{ cert_manager_pki_dir }}/root.crt"
+cert_manager_test_namespace: network-validation
