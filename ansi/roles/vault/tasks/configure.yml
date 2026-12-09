@@ -25,7 +25,6 @@
       set -e
       export VAULT_ADDR=http://127.0.0.1:8200
       export VAULT_TOKEN='{{ vault_bootstrap_material.root_token }}'
-      vault token revoke >/dev/null
       vault audit enable file file_path=/vault/audit/vault-audit.log >/dev/null 2>&1 || true
       vault secrets enable -path=secret kv-v2 >/dev/null 2>&1 || true
       cat >/tmp/kubetor-automation-policy.hcl <<'POLICY'
@@ -91,6 +90,12 @@
       - vault_automation_validation.rc == 0
     fail_msg: The limited Vault automation identity could not access its KV path.
 
+- name: Configure the persistent Vault administrator identity
+  ansible.builtin.include_tasks: configure_admin.yml
+  when:
+    - vault_bootstrap_material.root_token is defined
+    - not (vault_bootstrap_material.root_revoked | default(false) | bool)
+
 - name: Revoke the initial root token
   ansible.builtin.command:
     argv:
@@ -108,6 +113,7 @@
       set -e
       export VAULT_ADDR=http://127.0.0.1:8200
       export VAULT_TOKEN='{{ vault_bootstrap_material.root_token }}'
+      vault token revoke -self >/dev/null
   when:
     - vault_bootstrap_material.root_token is defined
     - not (vault_bootstrap_material.root_revoked | default(false) | bool)

@@ -1,0 +1,140 @@
+---
+- name: Set the Vault administrator username
+  ansible.builtin.set_fact:
+    vault_admin_username: "{{ vault_bootstrap_material.admin_username | default(vault_admin_username) }}"
+  no_log: true
+
+- name: Generate the Vault administrator password once
+  ansible.builtin.set_fact:
+    vault_admin_password: "{{ lookup('password', '/dev/null', length=32, chars='ascii_letters,digits') }}"
+  when: >
+    vault_bootstrap_material.admin_password is not defined or
+    (vault_bootstrap_material.admin_password | length == 0)
+  no_log: true
+
+- name: Read the existing Vault administrator password
+  ansible.builtin.set_fact:
+    vault_admin_password: "{{ vault_bootstrap_material.admin_password }}"
+  when:
+    - vault_bootstrap_material.admin_password is defined
+    - vault_bootstrap_material.admin_password | length > 0
+  no_log: true
+
+- name: List Vault auth methods with the initial root token
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - exec
+      - "-i"
+      - "-n"
+      - "{{ vault_namespace }}"
+      - vault-0
+      - "--"
+      - sh
+      - -s
+    stdin: |
+      set -e
+      export VAULT_ADDR=http://127.0.0.1:8200
+      export VAULT_TOKEN='{{ vault_bootstrap_material.root_token }}'
+      vault auth list -format=json
+  register: vault_auth_methods
+  no_log: true
+
+- name: Parse the Vault auth method state
+  ansible.builtin.set_fact:
+    vault_userpass_enabled: "{{ 'userpass/' in (vault_auth_methods.stdout | from_json) }}"
+  no_log: true
+
+- name: Enable the Vault userpass auth method
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - exec
+      - "-i"
+      - "-n"
+      - "{{ vault_namespace }}"
+      - vault-0
+      - "--"
+      - sh
+      - -s
+    stdin: |
+      set -e
+      export VAULT_ADDR=http://127.0.0.1:8200
+      export VAULT_TOKEN='{{ vault_bootstrap_material.root_token }}'
+      vault auth enable userpass >/dev/null
+  when: not vault_userpass_enabled
+  no_log: true
+
+- name: Create the Vault root administrator policy
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - exec
+      - "-i"
+      - "-n"
+      - "{{ vault_namespace }}"
+      - vault-0
+      - "--"
+      - sh
+      - -s
+    stdin: |
+      set -e
+      export VAULT_ADDR=http://127.0.0.1:8200
+      export VAULT_TOKEN='{{ vault_bootstrap_material.root_token }}'
+      cat >/tmp/kubetor-root-admin-policy.hcl <<'POLICY'
+      path "*" {
+        capabilities = ["create", "read", "update", "delete", "list", "sudo"]
+      }
+      POLICY
+      vault policy write {{ vault_admin_policy_name }} /tmp/kubetor-root-admin-policy.hcl >/dev/null
+      rm -f /tmp/kubetor-root-admin-policy.hcl
+  no_log: true
+
+- name: Create or reconcile the root Vault user
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - exec
+      - "-i"
+      - "-n"
+      - "{{ vault_namespace }}"
+      - vault-0
+      - "--"
+      - sh
+      - -s
+    stdin: |
+      set -e
+      export VAULT_ADDR=http://127.0.0.1:8200
+      export VAULT_TOKEN='{{ vault_bootstrap_material.root_token }}'
+      printf '%s' '{{ vault_admin_password }}' |
+        vault write auth/userpass/users/{{ vault_admin_username }} password=- policies={{ vault_admin_policy_name }} >/dev/null
+  no_log: true
+
+- name: Validate the root Vault user configuration
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - "--kubeconfig={{ vault_kubeconfig }}"
+      - exec
+      - "-i"
+      - "-n"
+      - "{{ vault_namespace }}"
+      - vault-0
+      - "--"
+      - sh
+      - -s
+    stdin: |
+      set -e
+      export VAULT_ADDR=http://127.0.0.1:8200
+      export VAULT_TOKEN='{{ vault_bootstrap_material.root_token }}'
+      vault read -format=json auth/userpass/users/{{ vault_admin_username }} >/dev/null
+  no_log: true
+
+- name: Store the Vault administrator identity in bootstrap material
+  ansible.builtin.set_fact:
+    vault_bootstrap_material: "{{ vault_bootstrap_material | combine({'admin_username': vault_admin_username, 'admin_password': vault_admin_password}) }}"
+  no_log: true

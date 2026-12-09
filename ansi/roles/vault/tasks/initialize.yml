@@ -38,6 +38,9 @@
       - "-key-threshold={{ vault_bootstrap_key_threshold }}"
       - -format=json
   register: vault_init_result
+  retries: 60
+  delay: 2
+  until: vault_init_result.rc == 0
   no_log: true
 
 - name: Create a temporary Vault bootstrap JSON file

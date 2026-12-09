@@ -41,6 +41,7 @@
   loop: "{{ vault_member_statuses.results }}"
   when:
     - item.stdout is defined
+    - (item.stdout | from_json).initialized | default(false) | bool
     - (item.stdout | from_json).sealed | default(true) | bool
   no_log: true
 

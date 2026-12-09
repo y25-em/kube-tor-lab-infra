@@ -15,3 +15,5 @@ vault_bootstrap_passphrase_file: "{{ lookup('env', 'HOME') }}/.ssh/kubetor-lab-v
 vault_bootstrap_key_shares: 5
 vault_bootstrap_key_threshold: 3
 vault_tools_intermediate_cert_file: "{{ lookup('env', 'HOME') }}/.config/kubetor-lab/pki/tools-intermediate.crt"
+vault_admin_username: root
+vault_admin_policy_name: kubetor-root-admin
