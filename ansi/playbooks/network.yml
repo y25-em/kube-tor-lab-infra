@@ -1,0 +1,250 @@
+---
+- name: Configure tools ingress networking
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    network_kubeconfig: "{{ lookup('env', 'TOOLS_KUBECONFIG') | default(lookup('env', 'HOME') ~ '/.kube/kubetor-lab/tools.yaml', true) }}"
+    network_ingress_vip: "{{ hostvars[groups['tools'][0]].k3s_ingress_vip }}"
+    tools_ingress_vip: "{{ hostvars[groups['tools'][0]].k3s_ingress_vip }}"
+    apps_ingress_vip: "{{ hostvars[groups['apps'][0]].k3s_ingress_vip }}"
+    network_domain: tools.home.arpa
+  tasks:
+    - name: Apply ingress DNS wildcard to CoreDNS
+      kubernetes.core.k8s:
+        kubeconfig: "{{ network_kubeconfig }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: coredns-custom
+            namespace: kube-system
+          data:
+            "tools.home.arpa.server": |
+              tools.home.arpa:53 {
+                  errors
+                  template IN A tools.home.arpa {
+                      match ".*\.tools\.home\.arpa\.?"
+                      answer "{% raw %}{{ .Name }}{% endraw %} 60 IN A {{ network_ingress_vip }}"
+                      fallthrough
+                  }
+                  forward . /etc/resolv.conf
+                  cache 30
+              }
+            "apps.home.arpa.server": |
+              apps.home.arpa:53 {
+                  errors
+                  template IN A apps.home.arpa {
+                      match ".*\.apps\.home\.arpa\.?"
+                      answer "{% raw %}{{ .Name }}{% endraw %} 60 IN A {{ apps_ingress_vip }}"
+                      fallthrough
+                  }
+                  forward . /etc/resolv.conf
+                  cache 30
+              }
+    - name: Expose Traefik through the tools ingress VIP
+      kubernetes.core.k8s:
+        kubeconfig: "{{ network_kubeconfig }}"
+        state: patched
+        definition:
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: traefik
+            namespace: kube-system
+          spec:
+            type: LoadBalancer
+            loadBalancerIP: "{{ network_ingress_vip }}"
+            externalTrafficPolicy: Cluster
+
+- name: Configure apps ingress networking
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    network_kubeconfig: "{{ lookup('env', 'APPS_KUBECONFIG') | default(lookup('env', 'HOME') ~ '/.kube/kubetor-lab/apps.yaml', true) }}"
+    network_ingress_vip: "{{ hostvars[groups['apps'][0]].k3s_ingress_vip }}"
+    tools_ingress_vip: "{{ hostvars[groups['tools'][0]].k3s_ingress_vip }}"
+    apps_ingress_vip: "{{ hostvars[groups['apps'][0]].k3s_ingress_vip }}"
+    network_domain: apps.home.arpa
+  tasks:
+    - name: Apply ingress DNS wildcard to CoreDNS
+      kubernetes.core.k8s:
+        kubeconfig: "{{ network_kubeconfig }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: coredns-custom
+            namespace: kube-system
+          data:
+            "apps.home.arpa.server": |
+              apps.home.arpa:53 {
+                  errors
+                  template IN A apps.home.arpa {
+                      match ".*\.apps\.home\.arpa\.?"
+                      answer "{% raw %}{{ .Name }}{% endraw %} 60 IN A {{ network_ingress_vip }}"
+                      fallthrough
+                  }
+                  forward . /etc/resolv.conf
+                  cache 30
+              }
+            "tools.home.arpa.server": |
+              tools.home.arpa:53 {
+                  errors
+                  template IN A tools.home.arpa {
+                      match ".*\.tools\.home\.arpa\.?"
+                      answer "{% raw %}{{ .Name }}{% endraw %} 60 IN A {{ tools_ingress_vip }}"
+                      fallthrough
+                  }
+                  forward . /etc/resolv.conf
+                  cache 30
+              }
+    - name: Expose Traefik through the apps ingress VIP
+      kubernetes.core.k8s:
+        kubeconfig: "{{ network_kubeconfig }}"
+        state: patched
+        definition:
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: traefik
+            namespace: kube-system
+          spec:
+            type: LoadBalancer
+            loadBalancerIP: "{{ network_ingress_vip }}"
+            externalTrafficPolicy: Cluster
+
+- name: Configure macOS wildcard DNS and ingress routes
+  hosts: localhost
+  connection: local
+  become: true
+  become_method: sudo
+  become_flags: "-H -A"
+  become_user: root
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    tools_ingress_vip: "{{ hostvars[groups['tools'][0]].k3s_ingress_vip }}"
+    apps_ingress_vip: "{{ hostvars[groups['apps'][0]].k3s_ingress_vip }}"
+  tasks:
+    - name: Check whether dnsmasq is installed
+      ansible.builtin.command:
+        argv:
+          - /opt/homebrew/bin/brew
+          - list
+          - dnsmasq
+      register: dnsmasq_installed
+      failed_when: false
+      changed_when: false
+
+    - name: Install dnsmasq
+      ansible.builtin.command:
+        argv:
+          - /opt/homebrew/bin/brew
+          - install
+          - dnsmasq
+      when: dnsmasq_installed.rc != 0
+
+    - name: Configure dnsmasq wildcards
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/dnsmasq.conf.j2"
+        dest: /opt/homebrew/etc/dnsmasq.conf
+        owner: root
+        group: wheel
+        mode: "0644"
+
+    - name: Start dnsmasq
+      ansible.builtin.command:
+        argv:
+          - /opt/homebrew/bin/brew
+          - services
+          - start
+          - dnsmasq
+      register: dnsmasq_service
+      changed_when: "'Successfully started' in dnsmasq_service.stdout"
+
+    - name: Ensure the macOS resolver directory exists
+      ansible.builtin.file:
+        path: /etc/resolver
+        state: directory
+        owner: root
+        group: wheel
+        mode: "0755"
+
+    - name: Configure the home.arpa macOS resolver
+      ansible.builtin.copy:
+        content: |
+          nameserver 127.0.0.1
+        dest: /etc/resolver/home.arpa
+        owner: root
+        group: wheel
+        mode: "0644"
+
+    - name: Check tools ingress route
+      ansible.builtin.command:
+        argv:
+          - route
+          - -n
+          - get
+          - "{{ tools_ingress_vip }}"
+      register: tools_ingress_route
+      changed_when: false
+      failed_when: false
+
+    - name: Add tools ingress host route
+      ansible.builtin.command:
+        argv:
+          - route
+          - delete
+          - "-host"
+          - "{{ tools_ingress_vip }}"
+      when: "'gateway: 192.168.139.1' not in tools_ingress_route.stdout"
+      failed_when: false
+
+    - name: Install tools ingress host route
+      ansible.builtin.command:
+        argv:
+          - route
+          - add
+          - "-host"
+          - "{{ tools_ingress_vip }}"
+          - "-gateway"
+          - 192.168.139.1
+      when: "'gateway: 192.168.139.1' not in tools_ingress_route.stdout"
+
+    - name: Check apps ingress route
+      ansible.builtin.command:
+        argv:
+          - route
+          - -n
+          - get
+          - "{{ apps_ingress_vip }}"
+      register: apps_ingress_route
+      changed_when: false
+      failed_when: false
+
+    - name: Add apps ingress host route
+      ansible.builtin.command:
+        argv:
+          - route
+          - delete
+          - "-host"
+          - "{{ apps_ingress_vip }}"
+      when: "'gateway: 192.168.139.1' not in apps_ingress_route.stdout"
+      failed_when: false
+
+    - name: Install apps ingress host route
+      ansible.builtin.command:
+        argv:
+          - route
+          - add
+          - "-host"
+          - "{{ apps_ingress_vip }}"
+          - "-gateway"
+          - 192.168.139.1
+      when: "'gateway: 192.168.139.1' not in apps_ingress_route.stdout"
