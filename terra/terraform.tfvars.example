@@ -7,8 +7,4 @@ repositories = {
     private   = false
     auto_init = false
   }
-  "apps" = {
-    private   = false
-    auto_init = false
-  }
 }

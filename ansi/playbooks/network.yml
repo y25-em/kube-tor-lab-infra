@@ -124,7 +124,7 @@
   connection: local
   become: true
   become_method: sudo
-  become_flags: "-H -A"
+  become_flags: "-H -S"
   become_user: root
   gather_facts: false
   vars:
@@ -133,6 +133,7 @@
     apps_ingress_vip: "{{ hostvars[groups['apps'][0]].k3s_ingress_vip }}"
   tasks:
     - name: Check whether dnsmasq is installed
+      become: false
       ansible.builtin.command:
         argv:
           - /opt/homebrew/bin/brew
@@ -143,6 +144,7 @@
       changed_when: false
 
     - name: Install dnsmasq
+      become: false
       ansible.builtin.command:
         argv:
           - /opt/homebrew/bin/brew
@@ -158,13 +160,16 @@
         group: wheel
         mode: "0644"
 
-    - name: Start dnsmasq
+    - name: Start dnsmasq as a system service
+      become: true
       ansible.builtin.command:
         argv:
           - /opt/homebrew/bin/brew
           - services
           - start
           - dnsmasq
+      environment:
+        HOMEBREW_CACHE: "{{ lookup('pipe', '/opt/homebrew/bin/brew as-brew-user --cache') }}"
       register: dnsmasq_service
       changed_when: "'Successfully started' in dnsmasq_service.stdout"
 

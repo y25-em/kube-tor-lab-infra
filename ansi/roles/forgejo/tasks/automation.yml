@@ -84,6 +84,7 @@
       - kubectl
       - "--kubeconfig={{ forgejo_kubeconfig }}"
       - exec
+      - "-i"
       - "-n"
       - vault
       - vault-0

@@ -11,12 +11,4 @@ push_mirrors = {
     interval        = "1h0m0s"
     sync_on_commit  = true
   }
-  "apps" = {
-    remote_address  = "https://github.com/example/repo-two.git"
-    remote_username = ""
-    remote_password = "pat"
-    branch_filter   = ""
-    interval        = "1h0m0s"
-    sync_on_commit  = true
-  }
 }
